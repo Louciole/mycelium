@@ -12,7 +12,16 @@ from message_helpers import (_enrichMessagesWithPolls, _enrichMessagesWithReacti
 
 @Server.expose
 def create_conv(self, name, members, private=False):
+    uid = self.getUser()
     members = json.loads(members)
+    others = [int(m) for m in members if int(m) != uid]
+    # Fail-closed: can't open a conversation with anyone you're in a block relationship
+    # with (also re-checked in newConv), nor pull someone into one — a DM or a group,
+    # whatever the `private` flag — against their contact privacy. One answer for
+    # both: a block is never told (same as add_friend).
+    for m in others:
+        if self.is_blocked(uid, m) or self.dm_permission(uid, m) == "deny":
+            raise HTTPError(self.response, 403, "this user doesn't accept direct messages")
     conv_id = self.newConv(name, members, private)
     conv = self.db.getSomething("conversation", conv_id)
     all_members = self.db.getFilters("accessconversation", ["conversation", "=", conv_id])

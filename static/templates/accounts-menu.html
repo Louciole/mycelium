@@ -1,0 +1,34 @@
+<section class="menu-wrapper" id="accounts-menu" onclick="if (event.target === this) closeAccountsMenu()">
+    <div class="menu accounts-menu" role="dialog" aria-modal="true" aria-labelledby="accounts-menu-title">
+        <div class="close" onclick="closeAccountsMenu()">+</div>
+        <div class="steps" id="accountsSteps" data-step="0">
+            <div class="step">
+                <h2 id="accounts-menu-title">${_t('Gérer les comptes')}</h2>
+                <p>${_t('Change de compte, connecte-toi, déconnecte-toi, éclate-toi.')}</p>
+                ${Subscribe('global.state.deviceAccounts', () => fillWith('device-account-row', global.state.deviceAccounts || []), 'device-accounts-list')}
+                <div class="btn device-accounts-add" onclick="showAddAccount()">${_t('Ajouter un compte')}</div>
+            </div>
+            <div class="step">
+                <h2>${_t('Ajouter un compte')}</h2>
+                <p>${_t("Te connecter à un autre compte te permet de passer facilement d'un compte à l'autre sur cet appareil.")}</p>
+                <form id="add-account-form" class="add-account-form" onsubmit="submitAddAccount(event)" novalidate>
+                    <label for="add-account-email">${_t('E-mail')} <span class="required">*</span></label>
+                    <input id="add-account-email" type="email" name="email" required autocomplete="username">
+                    <label for="add-account-password">${_t('Mot de passe')} <span class="required">*</span></label>
+                    <div class="password-field">
+                        <input id="add-account-password" type="password" name="password" minlength="8" required autocomplete="current-password">
+                        <button type="button" class="password-eye" onclick="togglePasswordField(this)" aria-label="${_t('Afficher le mot de passe')}">
+                            <img class="icon" src="/static/icons/material/visibility.svg" alt=""/>
+                        </button>
+                    </div>
+                    <a class="add-account-forgot" onclick="forgotAddAccountPassword()">${_t('Tu as oublié ton mot de passe ?')}</a>
+                    <p id="add-account-error" class="add-account-error" role="alert"></p>
+                    <div class="inline space-between add-account-actions">
+                        <div class="btn add-account-back" onclick="showManageAccounts()">${_t('Retour')}</div>
+                        <button type="submit" class="btn blue add-account-submit">${_t('Continuer')}</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</section>

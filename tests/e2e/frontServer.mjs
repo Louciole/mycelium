@@ -7,6 +7,10 @@
  * run, while each app boot loads ~120 of them. Node reads the same files
  * natively, so the app (and Postgres) are the only shared resources left.
  *
+ * It also plays the content site, like misc/nginx_local's content block: uploads
+ * served on [CONTENT] ORIGIN of server.ini (http://127.0.0.1:8809, another site
+ * than the app's localhost), private folders only with a URL signed by the app.
+ *
  *   node tests/e2e/frontServer.mjs          (started by playwright.config.mjs)
  *   E2E_FRONT_PORT=8808  E2E_APP_URL=http://127.0.0.1:9876
  *
@@ -14,14 +18,16 @@
  * gives it (ws://localhost:9888 in DEBUG).
  */
 import http from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const STATIC_ROOT = path.join(ROOT, 'static');
+const ATTACHMENTS_ROOT = path.join(STATIC_ROOT, 'attachments');
 const PORT = Number(process.env.E2E_FRONT_PORT || 8808);
 const APP = new URL(process.env.E2E_APP_URL || 'http://127.0.0.1:9876');
 
@@ -35,17 +41,55 @@ const MIME = {
     '.pdf': 'application/pdf', '.webmanifest': 'application/manifest+json',
 };
 
+/** [CONTENT] of server.ini, the config the app runs with. */
+function readContentConfig() {
+    let ini = '';
+    try { ini = readFileSync(path.join(ROOT, 'server.ini'), 'utf8'); } catch { /* no config: no content site */ }
+    const section = ini.split(/^\[/m).find((s) => s.startsWith('CONTENT]')) || '';
+    // [ \t], not \s: an empty value must not run into the next line
+    const get = (key) => (section.match(new RegExp(`^${key}[ \\t]*=[ \\t]*(.*?)[ \\t]*\\r?$`, 'm')) || [])[1] || '';
+    return { origin: get('ORIGIN').replace(/\/$/, ''), secret: get('SECRET') };
+}
+const CONTENT = readContentConfig();
+
+// Same headers as the content site's nginx block (misc/nginx_local): every response
+// sandboxed (an opaque origin, no scripts), but PDFs (a sandboxed document can't
+// render them, and the drive frames them).
+const FRAME_ANCESTORS = `frame-ancestors http://localhost:${PORT} http://localhost:808`;
+const SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; "
+    + `style-src 'unsafe-inline'; font-src 'self' data:; ${FRAME_ANCESTORS}`;
+const PRIVATE = /^\/[^/]+\//;   // in a folder = private, as misc/nginx_* (routes/attachments.py)
+
+function contentHeaders(pathname) {
+    return {
+        'Content-Security-Policy': /\.pdf$/i.test(pathname) ? FRAME_ANCESTORS : SANDBOX,
+        'X-Content-Type-Options': 'nosniff',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'Access-Control-Allow-Origin': '*',
+        'Referrer-Policy': 'no-referrer',
+    };
+}
+
+/** nginx secure_link: s = base64url(md5(`${e}${uri} ${secret}`)); 403 if wrong, 410 once expired. */
+function signatureStatus(pathname, query) {
+    const e = query.get('e'), s = query.get('s');
+    if (!e || !s) return 403;
+    const expected = createHash('md5').update(`${e}${pathname} ${CONTENT.secret}`).digest('base64url');
+    if (s !== expected) return 403;
+    return Number(e) < Date.now() / 1000 ? 410 : 200;
+}
+
 // Keep-alive to the app: no TCP handshake (through the WSL relay) per request.
 const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
 
-async function serveStatic(req, res, pathname) {
-    const file = path.join(ROOT, pathname);
+/** Serves `file`, which must be under `root`, with `headers` added. */
+async function serveFile(req, res, file, root, headers = {}) {
     let info = null;
-    if (file.startsWith(STATIC_ROOT + path.sep)) {
+    if (file.startsWith(root + path.sep)) {
         info = await stat(file).catch(() => null);
     }
     if (!info?.isFile()) {
-        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.writeHead(404, { 'Content-Type': 'text/plain', ...headers });
         res.end('Not Found');
         return;
     }
@@ -57,7 +101,7 @@ async function serveStatic(req, res, pathname) {
     const since = Date.parse(req.headers['if-modified-since'] || '');
     if (req.headers['if-none-match'] === etag
         || (!req.headers['if-none-match'] && since >= Math.floor(info.mtimeMs / 1000) * 1000)) {
-        res.writeHead(304, { ETag: etag, 'Last-Modified': lastModified });
+        res.writeHead(304, { ETag: etag, 'Last-Modified': lastModified, ...headers });
         res.end();
         return;
     }
@@ -66,6 +110,7 @@ async function serveStatic(req, res, pathname) {
         'Content-Length': info.size,
         'Last-Modified': lastModified,
         ETag: etag,
+        ...headers,
     });
     if (req.method === 'HEAD') {
         res.end();
@@ -98,23 +143,65 @@ function proxy(req, res) {
     req.pipe(upstream);
 }
 
-const server = http.createServer((req, res) => {
-    let pathname;
+/** The request's decoded path and query, or null (and a 400 sent) if it doesn't parse. */
+function parse(req, res) {
     try {
-        pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+        const url = new URL(req.url, 'http://x');
+        return { pathname: decodeURIComponent(url.pathname), query: url.searchParams };
     } catch {
         res.writeHead(400);
         res.end();
-        return;
+        return null;
     }
-    if (pathname.startsWith('/static/') && (req.method === 'GET' || req.method === 'HEAD')) {
-        serveStatic(req, res, pathname).catch((e) => {
-            if (!res.headersSent) res.writeHead(500);
-            res.end(String(e));
-        });
+}
+
+const fail = (res) => (e) => {
+    if (!res.headersSent) res.writeHead(500);
+    res.end(String(e));
+};
+
+const server = http.createServer((req, res) => {
+    const url = parse(req, res);
+    if (!url) return;
+    const { pathname } = url;
+    const read = req.method === 'GET' || req.method === 'HEAD';
+    if (read && pathname.startsWith('/static/attachments/') && CONTENT.origin) {
+        // Like nginx: uploads aren't served from the app's origin; old links go
+        // through the app (access check, then a redirect to the content site).
+        res.writeHead(302, { Location: `/attachment?path=${encodeURIComponent(pathname.slice('/static/attachments/'.length))}` });
+        res.end();
+    } else if (read && pathname.startsWith('/static/')) {
+        serveFile(req, res, path.join(ROOT, pathname), STATIC_ROOT).catch(fail(res));
     } else {
         proxy(req, res);
     }
 });
 server.keepAliveTimeout = 30000;
 server.listen(PORT, () => console.log(`E2E front server on http://localhost:${PORT} -> ${APP.origin}`));
+
+// The content site, when it's a local one.
+const contentUrl = CONTENT.origin ? new URL(CONTENT.origin) : null;
+if (contentUrl && ['127.0.0.1', 'localhost'].includes(contentUrl.hostname)) {
+    const content = http.createServer((req, res) => {
+        const url = parse(req, res);
+        if (!url) return;
+        const headers = contentHeaders(url.pathname);
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+            res.writeHead(405, headers);
+            res.end();
+            return;
+        }
+        const status = PRIVATE.test(url.pathname) ? signatureStatus(url.pathname, url.query) : 200;
+        if (status !== 200) {
+            res.writeHead(status, headers);
+            res.end();
+            return;
+        }
+        serveFile(req, res, path.join(ATTACHMENTS_ROOT, url.pathname), ATTACHMENTS_ROOT, headers).catch(fail(res));
+    });
+    content.keepAliveTimeout = 30000;
+    // Taken: misc/nginx_local's content block is serving it (same files, same rules).
+    content.on('error', (e) => console.log(`E2E content site: ${CONTENT.origin} not served here (${e.code})`));
+    content.listen(Number(contentUrl.port || 80), contentUrl.hostname,
+        () => console.log(`E2E content site on ${CONTENT.origin}`));
+}

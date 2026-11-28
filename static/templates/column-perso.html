@@ -16,7 +16,7 @@
     } else {
         const conv = global.convs?.[call.conversation_id]
         title = _t('Appel en cours')
-        sub = escapeHTML(conv ? getConvName(conv) : '')
+        sub = conv ? getConvName(conv) : ''
         open = `openCallConversation(${Number(call.conversation_id)})`
         hangup = 'leaveCall()'
     }
@@ -48,7 +48,7 @@
 })}</div>
 <div id="profile">
   <div id="profil" onclick="toggleFM('profil-menu')">
-    <div class="global-user-pfp pfp red" data-target="style" data-content="()=>{return 'background-image:url(/static/attachments/'+global.user?.pfp+');'}" style="background-image:url(/static/attachments/${global.user?.pfp}">
+    <div class="global-user-pfp pfp red" data-target="style" data-content="()=>{return 'background-image:url(' + attachmentUrl(global.user?.pfp)+');'}" style="background-image:url(${attachmentUrl(global.user?.pfp)}">
       <div class="activity-wrapper">
         ${Subscribe('global.user.status.icon',()=>{return "<div class='activity " + (global.user?.status?.icon ?? "green") + "'></div>"}, "grow")}
       </div>
@@ -82,8 +82,8 @@
     <span class="tooltip bottom">${_t("Paramètres utilisateur")}</span>
   </div>
   <div id="profil-menu" class="flying-menu">
-    <div class="banner">${Subscribe('global.user.banner',()=>{return global.user.banner ? 'background-image:url(/static/attachments/'+global.user.banner+');' : '';},"banner",{"target":"style"})}</div>
-    ${Subscribe('global.user.pfp',()=>{return 'background-image:url(/static/attachments/'+global.user?.pfp+');'},"profil-picture",{"target":"style"})}
+    <div class="banner">${Subscribe('global.user.banner',()=>{return global.user.banner ? 'background-image:url(' + attachmentUrl(global.user.banner)+');' : '';},"banner",{"target":"style"})}</div>
+    ${Subscribe('global.user.pfp',()=>{return 'background-image:url(' + attachmentUrl(global.user?.pfp)+');'},"profil-picture",{"target":"style"})}
     <div class="profil-wrapper">
       <div class="profil-badges">${Subscribe('global.user.faction',()=>{return getFactionBadgeHtml(global.user?.faction)})}</div>
       <div class="profil-infos">
@@ -156,12 +156,15 @@
           </div>
         </div>
         <hr>
-        <div class="action">
+        <div class="action device-accounts-action" onmouseenter="loadDeviceAccounts()" onclick="openAccountsMenu()">
           <div>
             <img class=icon src="/static/icons/material/switch.svg"/>
             <p>${_t("Switch Accounts")}</p>
           </div>
           <img class=icon src="/static/icons/material/next.svg"/>
+          <div class="hover-menu-hitbox" onclick="event.stopPropagation()">
+            ${Subscribe('global.state.deviceAccounts', () => includeTemplate('device-accounts-hover'), 'hover-menu device-accounts-hover')}
+          </div>
         </div>
       </div>
     </div>

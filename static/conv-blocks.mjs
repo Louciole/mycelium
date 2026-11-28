@@ -193,7 +193,7 @@ function insertConvBlock(blockType, template = 'empty') {
         addElement('global.convs[' + convId + '].messages', msg)
     }
     const spec = {type: blockType, template, ...NEW_BLOCKS[blockType](template, convId)}
-    xhr("send_message?conv=" + encodeURI(JSON.stringify({id: convId})) + "&content=",
+    xhr("send_message?conv=" + encodeURI(JSON.stringify({id: convId})) + "&content=" + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''),
         onload, "POST", true, {conv_block: spec})
 }
 window.insertConvBlock = insertConvBlock

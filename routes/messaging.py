@@ -11,21 +11,35 @@ from vesta import Server, HTTPError
 from message_helpers import (notifyChannelMesage, notifyConvMessage, post_system_message, is_system_message,
                              _lookupMessagePlace, notifyPlaceMembers, insert_message)
 from routes.conv_blocks import create_conv_block
+from routes.attachments import message_folder
 
 DICE_MAX_COUNT = 20
 DICE_MIN_FACES, DICE_MAX_FACES = 2, 1000
 
 
 @Server.expose
-def send_message(self, conv, content, reply=False, attachments = [], poll=None, conv_block=None, command=None):
+def send_message(self, conv, content, reply=False, attachments = [], poll=None, conv_block=None, command=None, client_id=None):
+    # client_id: the sending tab's socket; the sender's other tabs get the message (notifyOwnDevices)
     uid = self.getUser()
 
     conv = json.loads(conv)
     if not conv.get("id"):
-        conv["id"] = self.newConv("Noname", [uid, conv["dest"]])
+        # First DM to `dest`: gate on block + the recipient's contact privacy before
+        # creating anything (newConv re-checks the block as defence in depth).
+        dest = conv["dest"]
+        # One answer for both: a block is never told (same as add_friend)
+        if self.is_blocked(uid, dest) or self.dm_permission(uid, dest) == "deny":
+            raise HTTPError(self.response, 403, "this user doesn't accept direct messages")
+        conv["id"] = self.newConv("Noname", [uid, dest])
 
     # Check the right to post BEFORE writing anything (files, message rows)
     channel, channel_type = _resolveMessagePlace(self, uid, conv)
+    # An existing DM too: a block either way stops it (the first-DM gate above only
+    # covers new conversations, not the one accept_friend or an earlier DM created).
+    if channel_type is None:
+        peer = self.dm_peer(conv["id"], uid)
+        if peer is not None and self.is_blocked(uid, peer):
+            raise HTTPError(self.response, 403, "this user doesn't accept direct messages")
 
     # Slash command the server runs itself (the client expands the pure text ones).
     # Validated now so an invalid one leaves nothing behind; run once the message is posted.
@@ -42,8 +56,9 @@ def send_message(self, conv, content, reply=False, attachments = [], poll=None, 
             self._checkUserQuota(uid, total_attachment_size)
 
     attachmentList = []
+    folder = message_folder(channel_type, channel, conv["id"])   # private: see routes/attachments.py
     for attachment in attachments:
-        filepath = self.saveFile(attachment.get('dataUrl', ''))
+        filepath = self.saveFile(attachment.get('dataUrl', ''), category=folder)
         attachmentList.append({"mime": attachment.get('mimeType', ''), "filename": attachment.get('filename', 'file'), "filepath": filepath})
 
     # Handle poll creation
@@ -95,9 +110,9 @@ def send_message(self, conv, content, reply=False, attachments = [], poll=None, 
         }
 
         if channel_type:
-            notifyChannelMesage(self, uid, channel, message, channel_type)
+            notifyChannelMesage(self, uid, channel, message, channel_type, client_id=client_id)
         else:
-            notifyConvMessage(self, uid, conv, message)
+            notifyConvMessage(self, uid, conv, message, client_id=client_id)
 
         return json.dumps({"message": message}, default=str)
 
@@ -105,9 +120,9 @@ def send_message(self, conv, content, reply=False, attachments = [], poll=None, 
     if conv_block:
         message = create_conv_block(self, uid, conv["id"], conv_block, reply)
         if channel_type:
-            notifyChannelMesage(self, uid, channel, message, channel_type)
+            notifyChannelMesage(self, uid, channel, message, channel_type, client_id=client_id)
         else:
-            notifyConvMessage(self, uid, conv, message)
+            notifyConvMessage(self, uid, conv, message, client_id=client_id)
         return json.dumps({"message": message}, default=str)
 
     if dice and not content.strip():
@@ -115,11 +130,11 @@ def send_message(self, conv, content, reply=False, attachments = [], poll=None, 
     message = insert_message(self, uid, conv["id"], body=content, attachments=json.dumps(attachmentList), reply=reply)
 
     if channel_type:
-        notifyChannelMesage(self, uid, channel, message, channel_type)
+        notifyChannelMesage(self, uid, channel, message, channel_type, client_id=client_id)
         if total_attachment_size > 0:
             self._adjustStorage(channel["server"], total_attachment_size)
     else:
-        notifyConvMessage(self, uid, conv, message)
+        notifyConvMessage(self, uid, conv, message, client_id=client_id)
         if total_attachment_size > 0:
             self._adjustUserStorage(uid, total_attachment_size)
 
@@ -128,7 +143,7 @@ def send_message(self, conv, content, reply=False, attachments = [], poll=None, 
     response = {"message": message}
     if dice:
         # Posted after the "/d 6" message so everyone sees the command then its result
-        response["notice"] = _rollDice(self, uid, conv["id"], (channel, channel_type), *dice)
+        response["notice"] = _rollDice(self, uid, conv["id"], (channel, channel_type), *dice, client_id=client_id)
     return json.dumps(response, default=str)
 
 
@@ -158,7 +173,7 @@ def consult_notifs(self, notif_id):
 
 
 @Server.expose
-def edit_message(self, message_id, content):
+def edit_message(self, message_id, content, client_id=None):
     uid = self.getUser()
 
     message = self.db.getSomething("message", message_id)
@@ -167,11 +182,20 @@ def edit_message(self, message_id, content):
         raise HTTPError(self.response, 403, "forbidden")
     if is_system_message(message):
         raise HTTPError(self.response, 403, "system messages can't be edited")
-    # A timed-out member can't rewrite their messages either
+    # The editor must still have access to the place (kicked/banned members whose
+    # access row is gone can no longer rewrite their old messages), and a
+    # timed-out member can't rewrite their messages either. Mirrors toggle_reaction.
     place = _lookupMessagePlace(self, message["place"])
-    channel = place[0]
+    channel, channel_type = place
     if channel:
+        # checkChannelAccess also requires membership, so kicked/banned users can't edit.
+        if not self.checkChannelAccess(uid, channel["id"], channel_type, "view"):
+            raise HTTPError(self.response, 403, "no permission to view this channel")
         self.enforceNotTimedOut(uid, channel["server"])
+    else:
+        conv = self.db.getFilters("accessconversation", ["conversation", "=", message["place"], "and", "account", "=", uid])
+        if not conv:
+            raise HTTPError(self.response, 403, "no permission to view this conversation")
 
     self.db.edit("message", message["id"], "body", content)
     self.db.edit("message", message["id"], "edited", True)
@@ -189,14 +213,13 @@ def edit_message(self, message_id, content):
                 self.db.edit("poll", att["pollId"], "question", content)
 
     notif = {"type": "message_edited", "content": {"id": message, "content": content}}
-    notifyPlaceMembers(self, message["place"], notif, exclude=uid, place=place)
+    notifyPlaceMembers(self, message["place"], notif, exclude=uid, place=place, client_id=client_id)
 
 
 @Server.expose
 def delete_message(self, message_id):
     uid = self.getUser()
 
-    messageId = message_id
     message = self.db.getSomething("message", message_id)
     if not message:
         raise HTTPError(self.response, 403, "forbidden")
@@ -209,6 +232,17 @@ def delete_message(self, message_id):
         if not channel or not self.checkChannelAccess(uid, channel["id"], channel_type, "manage-messages"):
             raise HTTPError(self.response, 403, "forbidden")
         moderated = True
+    else:
+        # Deleting your OWN message still requires current access to the place: a
+        # kicked/banned member (whose access row is gone) must not be able to
+        # delete their old messages. Mirrors edit_message / toggle_reaction.
+        if channel:
+            if not self.checkChannelAccess(uid, channel["id"], channel_type, "view"):
+                raise HTTPError(self.response, 403, "no permission to view this channel")
+            self.enforceNotTimedOut(uid, channel["server"])
+        else:
+            if not self.db.getFilters("accessconversation", ["conversation", "=", message["place"], "and", "account", "=", uid]):
+                raise HTTPError(self.response, 403, "no permission to view this conversation")
 
     # Removes orphaned attachment files and refunds the quota
     self.deleteMessageWithCleanup(message)
@@ -216,12 +250,14 @@ def delete_message(self, message_id):
         self.logModeration(channel["server"], uid, "manage_messages_delete",
                            target_account=message["sender"], metadata={"message_id": message["id"]})
 
-    del_notif = {"type": "message_deleted", "content": {"id": messageId}}
-    notifyPlaceMembers(self, message["place"], del_notif, exclude=uid, place=(channel, channel_type))
+    # No exclude: the deleter's other devices must drop it too (their own tab
+    # already did on the HTTP answer, removeMessageLocally is idempotent).
+    del_notif = {"type": "message_deleted", "content": {"id": message["id"]}}
+    notifyPlaceMembers(self, message["place"], del_notif, place=(channel, channel_type))
 
 
 @Server.expose
-def toggle_reaction(self, message_id, emoji):
+def toggle_reaction(self, message_id, emoji, client_id=None):
     uid = self.getUser()
 
     # Check if user has access to the message
@@ -277,13 +313,13 @@ def toggle_reaction(self, message_id, emoji):
         }
     }
 
-    notifyPlaceMembers(self, message["place"], notif_data, exclude=uid, place=(channel, channel_type))
+    notifyPlaceMembers(self, message["place"], notif_data, exclude=uid, place=(channel, channel_type), client_id=client_id)
 
     return json.dumps({"success": True, "action": action, "reactions": broadcast_reactions_dict})
 
 
 @Server.expose
-def vote_poll(self, poll_id, option_ids):
+def vote_poll(self, poll_id, option_ids, client_id=None):
     uid = self.getUser()
     poll, message = _getPollConvAccess(self, uid, poll_id)
     option_ids = json.loads(option_ids) if isinstance(option_ids, str) else option_ids
@@ -327,13 +363,13 @@ def vote_poll(self, poll_id, option_ids):
         "pollId": poll["id"],
         "votes": votes_dict
     }}
-    notifyPlaceMembers(self, message["place"], notif_data, exclude=uid)
+    notifyPlaceMembers(self, message["place"], notif_data, exclude=uid, client_id=client_id)
 
     return json.dumps({"success": True, "votes": votes_dict})
 
 
 @Server.expose
-def add_poll_option(self, poll_id, text):
+def add_poll_option(self, poll_id, text, client_id=None):
     uid = self.getUser()
     poll, message = _getPollConvAccess(self, uid, poll_id)
 
@@ -359,7 +395,7 @@ def add_poll_option(self, poll_id, text):
         "pollId": poll["id"],
         "option": new_option
     }}
-    notifyPlaceMembers(self, message["place"], notif_data, exclude=uid)
+    notifyPlaceMembers(self, message["place"], notif_data, exclude=uid, client_id=client_id)
 
     return json.dumps(new_option)
 
@@ -447,7 +483,7 @@ def _parseDiceCommand(self, command):
     return count, faces
 
 
-def _rollDice(self, uid, place_id, place, count, faces):
+def _rollDice(self, uid, place_id, place, count, faces, client_id=None):
     """Roll and post the result as a system notice. Rolled here, never on the
     client, so nobody can forge a result."""
     rolls = [secrets.randbelow(faces) + 1 for _ in range(count)]
@@ -455,7 +491,7 @@ def _rollDice(self, uid, place_id, place, count, faces):
     return post_system_message(
         self, uid, place_id, "dice",
         {"count": count, "faces": faces, "rolls": rolls, "total": total},
-        body=f"🎲 {count}d{faces} → {total}", icon="dice", place=place,
+        body=f"🎲 {count}d{faces} → {total}", icon="dice", place=place, client_id=client_id,
     )
 
 

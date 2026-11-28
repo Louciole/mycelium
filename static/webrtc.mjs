@@ -2151,7 +2151,7 @@ window.voiceAvatar = function(userId, className) {
     const pfp = voiceUser(userId).pfp;
     const hue = (Number(userId) * 137.508) % 360;
     return pfp
-        ? `<div class="${className}" style="background-image:url(/static/attachments/${escapeHTML(pfp)})"></div>`
+        ? `<div class="${className}" style="background-image:url(${escapeHTML(attachmentUrl(pfp))})"></div>`
         : `<div class="${className} initial" style="background-color:hsl(${hue},45%,40%)">${escapeHTML(voiceInitial(userId))}</div>`;
 };
 

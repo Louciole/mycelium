@@ -100,7 +100,9 @@ test.describe('Forum channels - E2E', () => {
         await expect(page.locator('.forum-open-title')).toContainText(title);
         await expect(page.locator('.forum-thread-header .forum-tag-chip')).toHaveText(`Tag${suffix}`);
         await expect(page.locator('.message .mdBlock').filter({ hasText: starter })).toBeVisible({ timeout: 10000 });
-        await expect(page.locator('.message img[src*="/static/attachments/"]')).toHaveCount(1);
+        // Private, with the forum: through /attachment (routes/attachments.py)
+        await expect(page.locator('.message img[src^="/attachment?path=forum_"]')).toHaveCount(1);
+        await expect.poll(() => page.locator('.message img[src^="/attachment?path=forum_"]').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
 
         // Reply through the standard chat composer
         const reply = `A reply ${suffix}`;
@@ -116,7 +118,7 @@ test.describe('Forum channels - E2E', () => {
         const card = page.locator('.forum-post-card').first();
         await card.waitFor({ state: 'visible', timeout: 10000 });
         await expect(card.locator('.forum-post-title')).toHaveText(title);
-        await expect(card.locator('.forum-post-thumb')).toHaveAttribute('style', /\/static\/attachments\//);
+        await expect(card.locator('.forum-post-thumb')).toHaveAttribute('style', /\/attachment\?path=forum_/);
         await expect(card.locator('.forum-post-replies')).toHaveText('1');
 
         // Moderation from the post header: pin + lock show up in the post and in the list

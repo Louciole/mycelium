@@ -18,12 +18,61 @@ server{
         root /var/www/html/mycelium-staging;
     }
 
+    # Uploads live on the content site below; old links go through the app (see misc/nginx_prod).
+    location /static/attachments/ {
+        absolute_redirect off;   # a relative Location: behind the CDN, scheme+host stay right
+        rewrite ^/static/attachments/(.*)$ /attachment?path=$1? redirect;
+    }
+
     location / {
         client_max_body_size 100M;
         proxy_set_header Host $host;
         proxy_pass "http://127.0.0.1:[SERV-PORT]";
         proxy_redirect off;
         proxy_request_buffering off;
+    }
+}
+
+# ── User content, on another site than the app: see misc/nginx_prod ─────────────
+# (variable names differ from prod's: both files load in the same nginx)
+map $uri $mycelium_staging_content_csp {
+    ~*\.pdf$ "frame-ancestors https://staging-mycelium.carbonlab.dev";
+    default  "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; font-src 'self' data:; frame-ancestors https://staging-mycelium.carbonlab.dev";
+}
+map $uri $mycelium_staging_content_cache {
+    ~^/[^/]+/ "private, max-age=3600";
+    default "public, max-age=31536000, immutable";
+}
+
+server{
+    listen 80;
+    server_name mycelium-staging.kip.yt;
+    root /var/www/html/mycelium-staging/static/attachments;
+    autoindex off;
+
+    # SECRET of staging.ini's CONTENT section, filled in by `vesta nginx setup staging`
+    set $content_secret "[CONTENT.SECRET]";
+
+    add_header Content-Security-Policy $mycelium_staging_content_csp always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Cross-Origin-Resource-Policy "cross-origin" always;
+    # Readable cross-origin (the service worker caches images in CORS mode): no cookie
+    # is ever involved, and a private file still needs its signed URL.
+    add_header Access-Control-Allow-Origin "*";
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Cache-Control $mycelium_staging_content_cache;   # not on errors
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    # In a folder = private (public files sit at the root; which folders exist and
+    # who reads them: routes/attachments.py, PRIVATE_FOLDERS).
+    location ~ ^/[^/]+/ {
+        secure_link $arg_s,$arg_e;
+        secure_link_md5 "$secure_link_expires$uri $content_secret";
+        if ($secure_link = "") { return 403; }
+        if ($secure_link = "0") { return 410; }
+    }
+
+    location / {
     }
 }
 

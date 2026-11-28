@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { loginUser, SERVER_URL } from './helpers/authHelpers.mjs';
 import { waitForAppReady } from './helpers/callHelpers.mjs';
-import { createServerViaUi, openServerFromSidebarById, getServerIds } from './helpers/serverHelpers.mjs';
+import { createServerViaUi, openServerFromSidebarById, openServerSettings, getServerIds } from './helpers/serverHelpers.mjs';
+import { acceptDialog } from './helpers/dialogHelpers.mjs';
 import { disconnectViaUi, reloadAndWaitForApp } from './helpers/messagingHelpers.mjs';
 import { api, setupServer, status } from './helpers/permissionHelpers.mjs';
 
@@ -44,17 +45,34 @@ async function generateInviteViaUi(page) {
     return inviteCode;
 }
 
-/**
- * Leaves a server — used for cleanup via direct API since there is no
- * dedicated "leave server" button accessible in a straightforward UI path.
- */
-async function leaveServerApi(page, serverId) {
-    const result = await page.evaluate(async (id) => {
-        const r = await fetch(`/leave_server?server_id=${id}`, { method: 'POST', credentials: 'include' });
-        if (!r.ok) throw new Error(`leave_server ${r.status}`);
-        return r.json();
-    }, serverId);
-    expect(result).toMatchObject({ ok: true });
+/** Status of the `endpoint` request that `trigger()` sends. */
+async function requestStatus(page, endpoint, trigger) {
+    const response = page.waitForResponse((r) => r.url().includes(`/${endpoint}?`));
+    await trigger();
+    return (await response).status();
+}
+
+/** Server menu › "Quitter le serveur" (the server must be open). */
+async function leaveServerViaUi(page, serverId) {
+    await openServerFromSidebarById(page, serverId);
+    await page.locator('#server-infos').click();
+    await page.locator('#server-settings .item[onclick="leaveServer()"]').click();
+    expect(await requestStatus(page, 'leave_server', () => acceptDialog(page))).toBe(200);
+}
+
+/** Server settings › "Supprimer le serveur": the app reloads /channels. */
+async function deleteServerViaUi(page, serverId) {
+    await openServerFromSidebarById(page, serverId);
+    await openServerSettings(page);
+    await page.locator('#server-params .item[onclick="deleteServer()"]').click();
+    const reload = page.waitForNavigation();
+    const response = page.waitForResponse((r) => r.url().includes('/delete_server?'));
+    await acceptDialog(page);
+    // Done: the endpoint redirects to the app (routes/servers.py delete_server)
+    expect((await response).status()).toBe(302);
+    expect((await response).headers().location).toBe('/channels');
+    await reload;
+    await waitForAppReady(page);
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -123,7 +141,9 @@ test.describe('Invitations — E2E', () => {
         await expect(serverIcons).toHaveCount(afterJoin.length, { timeout: 5000 });
 
         // ── 3. User B leaves the server ───────────────────────────────────────
-        await leaveServerApi(page, serverId);
+        await leaveServerViaUi(page, serverId);
+        // Gone from the sidebar once the server answered, and for good
+        await expect.poll(() => getServerIds(page)).not.toContain(serverId);
         await reloadAndWaitForApp(page);
 
         const afterLeave = await getServerIds(page);
@@ -138,12 +158,7 @@ test.describe('Invitations — E2E', () => {
         const beforeDelete = await getServerIds(page);
         expect(beforeDelete).toContain(serverId);
 
-        // Delete via API — there is no dedicated "delete server" button in the UI
-        await page.evaluate(async (id) => {
-            await fetch(`/delete_server?server_id=${id}`, { method: 'POST', credentials: 'include', redirect: 'follow' });
-        }, serverId);
-
-        await reloadAndWaitForApp(page);
+        await deleteServerViaUi(page, serverId);
 
         const afterDelete = await getServerIds(page);
         expect(afterDelete).not.toContain(serverId);

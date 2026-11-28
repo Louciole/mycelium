@@ -74,6 +74,12 @@ async def call_start(self, websocket, data):
         access = self.db.getFilters("accessconversation",
             ["conversation", "=", conv_id, "and", "account", "=", client["userid"]])
 
+        # A block either way: no call in a DM (as send_message refuses its messages)
+        if access:
+            peer = self.dm_peer(conv_id, client["userid"])
+            if peer is not None and self.is_blocked(client["userid"], peer):
+                return
+
         if access:
             call = self.callManager.create_call(conv_id, client["userid"], call_type)
             if client["userid"] in call.participants:
@@ -83,9 +89,11 @@ async def call_start(self, websocket, data):
 
             print(f"🔔 [call_started] Conv {conv_id}: {len(members)} members, initiated by user {client['userid']}")
 
+            # Group members who blocked the caller aren't rung
+            blockers = self.blockers_of(client["userid"])
             for member in members:
                 member_id = member["account"]
-                if member_id == client["userid"]:
+                if member_id == client["userid"] or member_id in blockers:
                     continue
 
                 print(f"Sending call_started to user {member_id}")
@@ -112,11 +120,47 @@ async def call_start(self, websocket, data):
                     print(f"Error sending to user {member_id}: {e}")
 
 
+def _can_join_call(self, uid, call_id):
+    """Access control for joining an existing call over the WebSocket, mirroring
+    the REST /join_call (conversation membership) and /join_vocal_channel (server
+    membership + channel view right) checks. Returns True iff `uid` may join
+    `call_id`. Without this, any authenticated client could join an arbitrary
+    call id and enter its WebRTC signaling mesh (private-call eavesdropping)."""
+    if call_id is None:
+        return False
+    call = self.callManager.active_calls.get(int(call_id))
+    if call:
+        conv_id, vocal_id = call.conversation_id, call.vocal_channel_id
+    else:
+        row = self.db.getSomething("call_session", int(call_id))
+        if not row or not row.get("active"):
+            return False
+        conv_id, vocal_id = row.get("conversation_id"), row.get("vocal_channel_id")
+
+    if vocal_id:
+        chan = self.db.getSomething("vocal_channel", vocal_id)
+        if not chan:
+            return False
+        if not self.db.getFilters("accessserver", ["server", "=", chan["server"], "and", "account", "=", uid]):
+            return False
+        return bool(self.checkChannelAccess(uid, int(vocal_id), "vocal", "view"))
+    if conv_id:
+        return bool(self.db.getFilters("accessconversation",
+                    ["conversation", "=", conv_id, "and", "account", "=", uid]))
+    return False
+
+
 async def call_join(self, websocket, data):
     # Rejoindre un appel existant
     if self.checkWSAuth(websocket, data["clientID"]):
         client = self.db.getSomething("active_client", data["clientID"])
         call_id = data.get("call_id")
+
+        # Authz: a stranger must not be able to join an arbitrary call id and
+        # receive its WebRTC signaling (REST join_call/join_vocal_channel check
+        # this; the WS path used to skip it).
+        if not _can_join_call(self, client["userid"], call_id):
+            return
 
         result = self.callManager.join_call(call_id, client["userid"])
 

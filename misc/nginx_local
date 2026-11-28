@@ -6,6 +6,12 @@ server {
         root [PATH];
     }
 
+    # Uploads live on the content site below; old links go through the app (see misc/nginx_prod).
+    location /static/attachments/ {
+        absolute_redirect off;   # a relative Location: behind the CDN, scheme+host stay right
+        rewrite ^/static/attachments/(.*)$ /attachment?path=$1? redirect;
+    }
+
     location / {
         client_max_body_size 100M;
         proxy_set_header Host $host;
@@ -13,5 +19,39 @@ server {
         proxy_http_version 1.1;
         proxy_redirect off;
         proxy_request_buffering off;
+    }
+}
+
+# User content ([CONTENT] ORIGIN = http://127.0.0.1:8809 in server.ini): see misc/nginx_prod.
+# The e2e front server (tests/e2e/frontServer.mjs) serves the same on 8809 when this isn't.
+map $uri $mycelium_local_content_csp {
+    ~*\.pdf$ "frame-ancestors http://localhost:808 http://localhost:8808";
+    default  "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; font-src 'self' data:; frame-ancestors http://localhost:808 http://localhost:8808";
+}
+
+server {
+    listen 8809;
+    root [PATH]/static/attachments;
+    autoindex off;
+    set $content_secret "[CONTENT.SECRET]";   # server.ini's, filled in by `vesta nginx setup`
+
+    add_header Content-Security-Policy $mycelium_local_content_csp always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Cross-Origin-Resource-Policy "cross-origin" always;
+    # Readable cross-origin (the service worker caches images in CORS mode): no cookie
+    # is ever involved, and a private file still needs its signed URL.
+    add_header Access-Control-Allow-Origin "*";
+    add_header Referrer-Policy "no-referrer" always;
+
+    # In a folder = private (public files sit at the root; which folders exist and
+    # who reads them: routes/attachments.py, PRIVATE_FOLDERS).
+    location ~ ^/[^/]+/ {
+        secure_link $arg_s,$arg_e;
+        secure_link_md5 "$secure_link_expires$uri $content_secret";
+        if ($secure_link = "") { return 403; }
+        if ($secure_link = "0") { return 410; }
+    }
+
+    location / {
     }
 }

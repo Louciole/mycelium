@@ -632,6 +632,8 @@ export let lang = {
     "OK": "Bone",
     "Confirm": "Konfirmi",
     "Storage full": "Konservejo plena",
+    "This file is too large to be sent.": "Ĉi tiu dosiero estas tro granda por esti sendita.",
+    "File too large": "Dosiero tro granda",
     "Do you really want to remove {name} from your friends?": "Ĉu vi vere volas forigi {name} el viaj amikoj?",
     "File \"{name}\" is too large. Maximum size is 50MB.": "La dosiero “{name}” estas tro granda. La maksimuma grandeco estas 50 MB.",
     "Please provide a name for the API key": "Bonvolu doni nomon al la API-ŝlosilo",

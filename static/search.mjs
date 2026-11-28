@@ -61,8 +61,10 @@ function localCandidates() {
     for (const c of Object.values(global.privateConvs || {})) {
         // getConvName throws if a member isn't in global.users yet; one bad
         // conv must not take down the whole search pass.
+        // getConvName returns HTML-escaped text (for markup); it also caches the raw name on
+        // c.name, which is what we match and what search-result-item escapes itself.
         let name = c.name || ''
-        try { name = getConvName(c) || '' } catch (e) { /* keep fallback */ }
+        try { getConvName(c); name = c.name || '' } catch (e) { /* keep fallback */ }
         items.push({kind: 'conv', id: c.id, name})
     }
     return items

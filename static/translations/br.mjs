@@ -630,6 +630,8 @@ export let lang = {
     "OK": "Mat",
     "Confirm": "Kadarnaat",
     "Storage full": "Leun eo ar stokañ",
+    "This file is too large to be sent.": "Re vras eo ar restr-mañ evit bezañ kaset.",
+    "File too large": "Restr re vras",
     "Do you really want to remove {name} from your friends?": "Ha fellout a ra deoc'h da vat lemel {name} eus ho mignoned ?",
     "File \"{name}\" is too large. Maximum size is 50MB.": "Re vras eo ar restr « {name} ». 50 Mo eo ar vent vrasañ.",
     "Please provide a name for the API key": "Roit un anv d'an alc'hwez API, mar plij",

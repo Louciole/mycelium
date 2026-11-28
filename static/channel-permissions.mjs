@@ -105,7 +105,7 @@ function targetLabel(target) {
 function targetIcon(target) {
     const t = parseTarget(target)
     if (t.kind === "role") return `<div class="circle" style="background-color:${escapeHTML(serv().roles[t.id]?.color)}"></div>`
-    if (t.kind === "member") return `<div class="pfp" style="background-image:url(/static/attachments/${escapeHTML(global.users?.[t.id]?.pfp)})"></div>`
+    if (t.kind === "member") return `<div class="pfp" style="background-image:url(${escapeHTML(attachmentUrl(global.users?.[t.id]?.pfp))})"></div>`
     return `<div class="circle" style="background-color:#a8a8a8"></div>`
 }
 

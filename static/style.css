@@ -1223,7 +1223,8 @@ section{
     position: relative;
 }
 
-.message .content div, .mdBlock div{
+/* Not inside conv blocks: they size and scroll their own parts (.conv-block, .cb-list) */
+.message .content div:not(:where(.conv-block, .conv-block *)), .mdBlock div{
     user-select: text;
     overflow: clip;
     max-width: 77vw;
@@ -3477,7 +3478,7 @@ img[alt]{
     font-size: 0;
 }
 
-img[src="/static/attachments/null"]{
+img[src=""]{   /* no file: attachmentUrl() of an unset pfp */
     display: none;
 }
 
@@ -4122,6 +4123,13 @@ img[src="/static/attachments/null"]{
 }
 .mobile.pane-dragging #app-track{
     transition: none; /* follow the finger while dragging */
+}
+/* The track's transform makes it the containing block of every position:fixed inside:
+   shown, the content pane sits at -100vw in it, so its menus and overlays (Drive "New"
+   menu, viewer…) landed 100vw off-screen. #content takes that role instead: shown, it is
+   exactly the viewport, and its overlays slide with it. */
+.mobile #content{
+    contain: layout;
 }
 .mobile #main-selector{
     flex: 0 0 70px;
@@ -9897,7 +9905,9 @@ body.offline [data-needs-network] {
 .cb-body{ display: flex; flex-direction: column; gap: 0.6rem; }
 
 /* Rows */
+/* Capped and scrolled on desktop; on phones the list grows, the conversation scrolls */
 .cb-list{ display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; }
+.mobile .cb-list{ max-height: none; overflow-y: visible; }
 .cb-row{
     display: flex;
     align-items: center;
@@ -10156,6 +10166,10 @@ body.offline [data-needs-network] {
 
 /* Sheet blocks: the same card, the sheet inside it */
 .conv-block.cb-sheet{ width: fit-content; min-width: min(500px, 100%); max-width: min(720px, 100%) !important; }
+/* Phones: the whole message width. inline-size containment so neither the 500px nor a wide
+   sheet stretches the message's flex ancestors (min-width: auto) past the screen; the sheet
+   scrolls sideways inside its .spreadsheet-wrapper */
+.mobile .conv-block{ width: auto; min-width: 0; max-width: none !important; margin-right: 0.5rem; contain: inline-size; }
 .conv-block.cb-sheet .spreadsheet-wrapper{
     margin: 0;
     max-width: 100%;
@@ -10725,3 +10739,147 @@ body.offline [data-needs-network] {
     .voice-grid { grid-template-columns: 1fr; }
     .camera-test { height: 12rem; }
 }
+
+/* ── Switch accounts (accounts.mjs): profile hover menu + "Manage accounts" dialog ── */
+
+/* Last row of the profile menu: its sub-menu grows upward, its last item level with the row
+   (anchored to the row itself, whatever the number of accounts) */
+#profil-menu .action.device-accounts-action { position: relative; }
+#profil-menu .action.device-accounts-action .hover-menu-hitbox {
+    position: absolute;
+    left: 100%;
+    bottom: -0.5rem;
+    transform: none;
+}
+#profil-menu .action .hover-menu.device-accounts-hover { width: 15rem; }
+.hover-menu > .device-account-item {
+    display: flex;
+    align-items: center !important;
+    gap: 0.6rem;
+    padding: 0.4rem 0.5rem;
+}
+.hover-menu > .device-account-item.active { cursor: default; }
+.hover-menu > .device-account-item.active:hover { background: transparent; }
+.device-account-item .device-account-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.85rem;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.hover-menu .device-account-pfp, .device-account-pfp {
+    flex: none;
+    width: 1.8rem !important;
+    height: 1.8rem;
+    margin: 0;
+    background-color: var(--accent3);
+    background-size: cover;
+    background-position: center;
+}
+.hover-menu .device-account-check {
+    flex: none;
+    display: flex;
+    width: 1.1rem !important;
+    height: 1.1rem;
+    align-items: center !important;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--accent);
+}
+#profil-menu .action .device-account-check img.icon { width: 0.8rem; height: 0.8rem; margin: 0; filter: invert(1); }
+.hover-menu > .device-accounts-manage { padding: 0.5rem; }
+.device-accounts-hover hr { margin: 0.3rem 0; width: 100%; }
+
+.accounts-menu { position: relative; }
+.accounts-menu .step { text-align: start; gap: 1rem; }
+/* The dialog takes the height of the step shown (the other one can't be tabbed into either) */
+#accountsSteps { align-items: flex-start; }
+#accountsSteps[data-step="0"] > .step:nth-child(2), #accountsSteps[data-step="1"] > .step:nth-child(1) {
+    height: 0;
+    visibility: hidden;
+}
+.accounts-menu h2 { margin: 0; }
+.accounts-menu .step > p { margin: -0.5rem 0 0; color: var(--text2); font-size: 0.9rem; }
+.device-accounts-list {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    border-radius: 8px;
+    background: var(--bg3);
+}
+.device-account-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 0.8rem;
+}
+.device-account-row + .device-account-row { border-top: 1px solid var(--bg2); }
+.device-account-row .device-account-pfp { width: 2.4rem !important; height: 2.4rem; }
+.device-account-names { flex: 1; min-width: 0; }
+.device-account-names .device-account-name {
+    font-size: 0.95rem;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.device-account-names p { margin: 0; font-size: 0.8rem; color: var(--text2); }
+.device-account-names p.device-account-active { color: var(--green); }
+.device-account-switch, .device-accounts-add, .add-account-back {
+    background: var(--bg4);
+    padding: 0.5rem 1rem;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.device-account-switch:hover, .device-accounts-add:hover, .add-account-back:hover { background: var(--text3); }
+.device-account-more img.icon { transform: rotate(90deg); height: 1.3rem; }
+.device-account-menu {
+    position: absolute;
+    right: 0.5rem;
+    top: calc(100% - 0.5rem);
+    z-index: 5;
+    min-width: 10rem;
+    padding: 0.3rem;
+    border-radius: 6px;
+    background: var(--bg5);
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
+}
+.device-account-menu .item { padding: 0.45rem 0.6rem; border-radius: 4px; cursor: pointer; font-size: 0.9rem; }
+.device-account-menu .item.danger { color: var(--red); }
+.device-account-menu .item.danger:hover { background: var(--red); color: white; }
+.device-accounts-add { width: 100%; box-sizing: border-box; text-align: center; }
+
+.add-account-form { display: flex; flex-direction: column; gap: 0.4rem; width: 100%; }
+.add-account-form label { margin-top: 0.4rem; font-size: 0.8rem; font-weight: 700; color: var(--text2); }
+.add-account-form .required { color: var(--red); }
+.menu .add-account-form input {
+    width: 100%;
+    box-sizing: border-box;
+    height: 2.6rem;
+    padding: 0 0.8rem;
+    font: inherit;
+}
+.add-account-form .password-field { position: relative; display: flex; align-items: center; }
+.menu .add-account-form .password-field input { padding-right: 2.6rem; }
+.add-account-form .password-eye {
+    position: absolute;
+    right: 0.4rem;
+    display: flex;
+    padding: 0.3rem;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    cursor: pointer;
+}
+.add-account-form .password-eye img.icon { height: 1.2rem; width: 1.2rem; margin: 0; }
+.add-account-form .password-eye.on { background: var(--bg4); }
+.add-account-forgot { width: fit-content; font-size: 0.85rem; color: #00a8fc; cursor: pointer; }
+.add-account-forgot:hover { text-decoration: underline; }
+.accounts-menu .add-account-error { margin: 0; min-height: 1rem; font-size: 0.85rem; color: var(--red); }
+.add-account-actions { margin-top: 0.6rem; width: 100%; }
+.add-account-submit { border: none; padding: 0.5rem 1.4rem; font: inherit; font-weight: 600; }
+.add-account-submit:hover { background: var(--accent2); }
+.add-account-submit:disabled { opacity: 0.6; cursor: wait; }

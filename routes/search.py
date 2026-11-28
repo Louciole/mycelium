@@ -6,7 +6,7 @@ all of them (get_user_servers / get_user_convs), and a DM's displayed name only
 exists client-side (getConvName concatenates the other members' display names).
 
 Matching is trigram-based (pg_trgm) over f_unaccent(lower(...)) so typos and
-missing accents still match; see db/migrate_search.sql for the indexes — every
+missing accents still match; see db/schema.sql for the indexes — every
 predicate here must use that exact expression to stay indexed. The server only
 does recall: candidates are re-scored and ordered client-side (fuzzyScore +
 frecency), so all result sources rank through one code path.

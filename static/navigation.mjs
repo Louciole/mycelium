@@ -2,7 +2,7 @@ import global from "./framework/global.mjs"
 import {loadChan, loadConv, loadNote, loadServer, lookFor, loadForum, loadForumPost, loadVocalChat} from "./crud.mjs";
 import {setElement} from "./framework/vesta.mjs";
 import {closeFM, goTo} from "./framework/navigation.mjs";
-import {xhr} from "./framework/templating.mjs";
+import {xhr, escapeHTML} from "./framework/templating.mjs";
 import {channelRoute} from "./routes.mjs";
 import {NOTIF_TYPES, isChannelMuted, nextMuteEnd} from "./notif-overrides.mjs";
 import {} from "./servers/drive.mjs"
@@ -186,12 +186,12 @@ function renderMessageBody(text) {
         if (!s || !s.id || seen.has(s.id)) continue
         seen.add(s.id)
         for (const e of (s.customEmojis || [])) {
-            if (e.name && e.file && !emojiMap[e.name]) emojiMap[e.name] = `/static/attachments/${e.file}`
+            if (e.name && e.file && !emojiMap[e.name]) emojiMap[e.name] = `${attachmentUrl(e.file)}`
         }
     }
     // Lazily-loaded cross-server cache
     for (const data of Object.values(global.state?.customEmojiCache || {})) {
-        if (data && data.name && data.file && !emojiMap[data.name]) emojiMap[data.name] = `/static/attachments/${data.file}`
+        if (data && data.name && data.file && !emojiMap[data.name]) emojiMap[data.name] = `${attachmentUrl(data.file)}`
     }
 
     // Global custom emojis (built-in, not per-server)
@@ -672,7 +672,7 @@ window.openReactionPicker = openReactionPicker;
  * @param {string} emojiRef  - 'custom:serverId:emojiId'
  * @param {string} emojiName - short name used as text fallback
  * @param {string} target    - 'currentInput', 'reaction', or 'status'
- * @param {string} file      - filename in /static/attachments/
+ * @param {string} file      - an upload path (attachmentUrl())
  */
 function insertCustomEmoji(emojiRef, emojiName, target, file) {
     if (target === 'reaction') {
@@ -713,7 +713,7 @@ function toggleReaction(messageId, emoji) {
     const convId = global.state.activeConv;
     if (!convId || !global.convs[convId] || !global.convs[convId].messages[messageId]) return;
     
-    xhr(`toggle_reaction?message_id=${messageId}&emoji=${encodeURIComponent(emoji)}`, (e) => {
+    xhr(`toggle_reaction?message_id=${messageId}&emoji=${encodeURIComponent(emoji)}` + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''), (e) => {
         if (e.target.status === 200) {
             const response = JSON.parse(e.target.responseText);
             setElement(`global.convs[${global.state.activeConv}].messages[${messageId}].reactions`, response.reactions);
@@ -723,7 +723,6 @@ function toggleReaction(messageId, emoji) {
     }, "POST");
 }
 window.toggleReaction = toggleReaction;
-
 
 function renderReactionTooltipText(place, messageId, emoji, voters) {
     const msg = global.convs[place]?.messages?.[messageId];
@@ -740,7 +739,7 @@ function renderReactionTooltipText(place, messageId, emoji, voters) {
        if (vid === global.user.id) {
            displayNames.push(_t("Vous"));
        } else if (global.users[vid]) {
-           displayNames.push(global.users[vid].display);
+           displayNames.push(escapeHTML(global.users[vid].display));
        } else {
            displayNames.push(`User #${vid}`);
            loadUsers([vid]);
@@ -761,11 +760,11 @@ function renderReactionTooltipText(place, messageId, emoji, voters) {
     const is_standard = emoji.startsWith('standard:')
     let emojiHtml
     if (is_custom){
-        emojiHtml = (() => { const [,sid,eid] = emoji.split(':'); const serv = Object.values(global.servers||{}).find(s=>s.id==sid); const e = serv?.customEmojis?.find(x=>x.id==eid); return e ? `<img src="/static/attachments/${e.file}" style="width:2rem;height:2rem;object-fit:contain">` : ':emoji:' })()
+        emojiHtml = (() => { const [,sid,eid] = emoji.split(':'); const serv = Object.values(global.servers||{}).find(s=>s.id==sid); const e = serv?.customEmojis?.find(x=>x.id==eid); return e ? `<img src="${attachmentUrl(e.file)}" style="width:2rem;height:2rem;object-fit:contain">` : ':emoji:' })()
     }else if(is_standard){
         emojiHtml = (() => { const name = emoji.split(':')[2]; const e = CUSTOM_EMOJIS[name]; return e ? `<img src="${e}" style="width:2rem;height:2rem;object-fit:contain">` : ':emoji:' })()
     }else{
-        emojiHtml = emoji
+        emojiHtml = escapeHTML(emoji)
     }
     return `<div class="emoji-big">${emojiHtml}</div><div class="voters">${text}</div>`;
 }
@@ -893,6 +892,16 @@ function reset(){
     save_menu.style.display="none"
 }
 window.reset = reset
+
+// Enter in a single-line settings field = the save bar's green button (the action stays in the template)
+function saveOnEnter(event, formID){
+    if (event.key !== "Enter" || event.isComposing || event.shiftKey) return
+    const save_menu = document.getElementById(formID)
+    if (!save_menu || save_menu.style.display === "none") return
+    event.preventDefault()
+    save_menu.querySelector(".btn.green")?.click()
+}
+window.saveOnEnter = saveOnEnter
 
 
 function toggleDropdown(event) {

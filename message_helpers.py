@@ -10,15 +10,28 @@ import re
 import datetime
 
 
-def notifyConvMessage(self,uid ,conv, message):
+def avatar_push_url(self, pfp):
+    """Absolute URL of an avatar for a push notification (the device fetches it
+    itself, without cookies: avatars are public files), "" without one."""
+    if not pfp:
+        return ""
+    url = self.content_url(pfp)
+    return url if url.startswith("http") else "https://mycelium.carbonlab.dev" + url
+
+
+def notifyConvMessage(self,uid ,conv, message, client_id=None):
+    # client_id: the sending tab, see Mycelium.notifyOwnDevices (its other tabs get it)
+    self.notifyOwnDevices(uid, {"type": "message", "content": message}, client_id)
     members = self.db.getAll("accessconversation", conv["id"], "conversation")
     sender = self.db.getSomething("mycelium_account", uid)
     sender_name = sender.get("display", "User") if sender else "User"
     sender_pfp = sender.get("pfp") if sender else None
-    avatar_url = f"https://mycelium.carbonlab.dev/static/attachments/{sender_pfp}" if sender_pfp else ""
+    avatar_url = avatar_push_url(self, sender_pfp)
+    # Members who blocked the sender (groups; a DM is refused upstream): nothing reaches them
+    blockers = self.blockers_of(uid)
 
     for user in members:
-        if user["account"] != uid:
+        if user["account"] != uid and user["account"] not in blockers:
             self.sendNotification(user["account"], {"type": "message", "content": message})
 
             # Push Notification for DM
@@ -95,10 +108,14 @@ def insert_message(self, uid, place_id, body="", attachments="[]", reply=None, c
     return message
 
 
-def notifyPlaceMembers(self, place_id, notif, exclude=None, place=None):
+def notifyPlaceMembers(self, place_id, notif, exclude=None, place=None, client_id=None):
     """Send a WS notif about a message place to whoever can read it: the members
     who can view the channel (private channels, overwrites) or the conv's members.
-    `place` is the (channel, channel_type) already resolved by the caller."""
+    `place` is the (channel, channel_type) already resolved by the caller. `exclude`
+    (the actor) still gets it on their other tabs when the request says which tab
+    it came from (`client_id`, see Mycelium.notifyOwnDevices)."""
+    if exclude is not None:
+        self.notifyOwnDevices(exclude, notif, client_id)
     channel, channel_type = place if place is not None else _lookupMessagePlace(self, place_id)
     if channel:
         accounts = [a for a, rights in self.channelMembersRights(channel, channel_type).items()
@@ -121,7 +138,7 @@ def vocal_chat_place(self, vocal_id):
     return chat["id"]
 
 
-def post_system_message(self, actor, place_id, kind, params, body, icon=None, place=None, notify_actor=False):
+def post_system_message(self, actor, place_id, kind, params, body, icon=None, place=None, notify_actor=False, client_id=None):
     """Post a system notification (dice roll, and later: call ended, member added, rename…)
     in a conv / channel / forum post, and broadcast it like a regular message.
 
@@ -133,21 +150,23 @@ def post_system_message(self, actor, place_id, kind, params, body, icon=None, pl
     Access control is the caller's job. `place` is the (channel, channel_type) already
     resolved by the caller, looked up if omitted. The actor doesn't get the WS broadcast
     (send_message answers them over HTTP) unless `notify_actor` is set, which is what
-    server-triggered events need."""
+    server-triggered events need; else its other tabs get it when `client_id` says which
+    tab asked (see Mycelium.notifyOwnDevices)."""
     attachments = json.dumps([{"type": "system", "kind": kind, "icon": icon, "params": params}])
     message = insert_message(self, actor, place_id, body=body, attachments=attachments)
 
     channel, channel_type = place if place is not None else _lookupMessagePlace(self, place_id)
+    echo = None if notify_actor else client_id
     if channel_type:
-        notifyChannelMesage(self, actor, channel, message, channel_type)
+        notifyChannelMesage(self, actor, channel, message, channel_type, client_id=echo)
     else:
-        notifyConvMessage(self, actor, {"id": place_id}, message)
+        notifyConvMessage(self, actor, {"id": place_id}, message, client_id=echo)
     if notify_actor:
         self.sendNotification(actor, {"type": "message", "content": message})
     return message
 
 
-def notifyChannelMesage(self, uid, channel, message, channel_type="textual"):
+def notifyChannelMesage(self, uid, channel, message, channel_type="textual", client_id=None):
     if channel:
         server_id = channel["server"]
         mention_targets = set()
@@ -196,6 +215,9 @@ def notifyChannelMesage(self, uid, channel, message, channel_type="textual"):
                 mention_targets.add(original["sender"])
 
         mention_targets.discard(uid)  # Don't notify the sender
+        # Members who blocked the sender get neither the message, nor a ping, unread or push
+        blockers = self.blockers_of(uid)
+        mention_targets -= blockers
 
         # Only members who can view the channel are notified or receive the message
         # (private channels, view overwrites; also drops @mentions of non-members).
@@ -231,6 +253,8 @@ def notifyChannelMesage(self, uid, channel, message, channel_type="textual"):
         message["server"] = server_id
         if channel_type == "vocal":
             message["vocal"] = channel["id"]
+        # The sender's other tabs (client_id: the sending one, see Mycelium.notifyOwnDevices)
+        self.notifyOwnDevices(uid, {"type": "message", "content": message}, client_id)
 
         # Muted / server-muted members never get offline notifs or a red badge,
         # even when directly @mentioned (matches Discord muting semantics).
@@ -242,7 +266,7 @@ def notifyChannelMesage(self, uid, channel, message, channel_type="textual"):
             member_uid = m["account"]
             if member_uid == uid:
                 continue
-            if member_uid not in viewers:
+            if member_uid not in viewers or member_uid in blockers:
                 continue
             self.sendNotification(member_uid, {"type": "message", "content": message})
 
@@ -268,7 +292,7 @@ def notifyChannelMesage(self, uid, channel, message, channel_type="textual"):
         sender = self.db.getSomething("mycelium_account", uid)
         sender_name = sender.get("display", "Someone") if sender else "Someone"
         sender_pfp = sender.get("pfp") if sender else None
-        avatar_url = f"https://mycelium.carbonlab.dev/static/attachments/{sender_pfp}" if sender_pfp else ""
+        avatar_url = avatar_push_url(self, sender_pfp)
 
         # Unified "message" push contract (repliable + threaded). serverId marks it as a
         # channel (a distinct thread id), channelType + channelId say which one a tap opens

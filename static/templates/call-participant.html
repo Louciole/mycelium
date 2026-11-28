@@ -1,10 +1,10 @@
 <div class="call-participant status-${element.status || 'active'}"
      id="participant-${element.userId}"
-     title="${global.users[element.userId]?.display || 'User'}"
+     title="${escapeHTML(global.users[element.userId]?.display) || 'User'}"
      style="background: hsl(${(element.userId * 137.508) % 360}, 45%, 25%);">
     <div class="participant-avatar" id="avatar-${element.userId}">
-        <img src="/static/attachments/${global.users[element.userId]?.pfp}"
-             alt="${global.users[element.userId]?.display || 'User'}"
+        <img src="${escapeHTML(attachmentUrl(global.users[element.userId]?.pfp))}"
+             alt="${escapeHTML(global.users[element.userId]?.display) || 'User'}"
              onerror="this.style.display='none'; this.closest('.call-participant').style.background='#c0392b'">
     </div>
 
@@ -12,7 +12,7 @@
 
     <video id="remote-video-${element.userId}" autoplay playsinline></video>
 
-    <div class="participant-name-label">${global.users[element.userId]?.display || 'User'}</div>
+    <div class="participant-name-label">${escapeHTML(global.users[element.userId]?.display) || 'User'}</div>
 
     <div class="participant-status-text">${element.status === 'calling' ? _t("Appel en cours") + '...' : element.status === 'connected' ? _t("Connexion") + '...' : ''}</div>
 </div>

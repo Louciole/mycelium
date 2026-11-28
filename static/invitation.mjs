@@ -1,3 +1,4 @@
+import {} from "/static/attachment-url.mjs"; // attachmentUrl() (the server's icon)
 import {initTranslations} from "./translations/translation.mjs";
 import global from "/static/framework/global.mjs"
 import {xhr} from "./framework/templating.mjs";

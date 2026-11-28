@@ -14,6 +14,7 @@
  */
 
 import { channelRoute } from './routes.mjs';
+import { pageAccount } from './framework/account.mjs';
 
 // ─── Guard: only activate when inside Capacitor ──────────────────────────────
 const isNative = !!(window.Capacitor?.isNativePlatform?.());
@@ -88,6 +89,34 @@ export async function setBadge(count) {
 // ─── Push Notifications ───────────────────────────────────────────────────────
 let _pushToken = null;
 
+/**
+ * A phone notifies its active account only (several accounts on one device, see
+ * accounts.mjs): the server tags each push with its account, and one meant for another
+ * account (still in the tray after a switch) neither shows, opens nor answers as the
+ * active one. Unknown on either side (older push, unknown account): yes.
+ */
+function forActiveAccount(data) {
+  const account = data?.account;
+  if (!account || !pageAccount || String(account) === pageAccount) return true;
+  console.warn('[cap-bridge] Notification for account', account, 'ignored: the app is on', pageAccount);
+  return false;
+}
+
+/**
+ * An inline reply typed on another account's notification (iOS: the OS shows them all) is
+ * not sent as the active account: say so, the text would otherwise vanish without a trace.
+ */
+function refuseForeignReply(actionId, data) {
+  if (actionId !== 'reply') return;
+  const text = 'Réponse non envoyée : cette notification est pour un autre compte.';
+  scheduleLocalNotification({
+    title: data?.title || 'Mycelium',
+    body: window._t ? window._t(text) : text,
+    extra: { account: data?.account },   // tapping it opens nothing (another account)
+    actionTypeId: null,                  // no reply button: it would refuse again
+  }).catch(() => {});
+}
+
 async function registerPush() {
   if (!isNative) return;
   const { PushNotifications } = getPlugins();
@@ -132,6 +161,7 @@ async function registerPush() {
   PushNotifications.addListener('pushNotificationReceived', async (notification) => {
     console.log('[cap-bridge] Push received (foreground):', notification);
     const payload = notification.data || {};
+    if (!forActiveAccount(payload)) return;
 
     if (document.visibilityState === 'hidden' || payload.forceLocal) {
       // Messages get the reply / mark-as-read actions; calls get answer / decline.
@@ -154,6 +184,7 @@ async function registerPush() {
   PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
     console.log('[cap-bridge] Push action performed:', action);
     const data = action.notification?.data || {};
+    if (!forActiveAccount(data)) return refuseForeignReply(action.actionId, data);
 
     if (action.actionId === 'reply' && action.inputValue) {
       window.dispatchEvent(new CustomEvent('cap:quickReply', {
@@ -203,7 +234,7 @@ async function scheduleLocalNotification({
       extra,
       sound: 'notification.wav',
       smallIcon: 'ic_stat_mycelium',
-      actionTypeId,
+      ...(actionTypeId ? { actionTypeId } : {}),
       channelId,
     }],
   });
@@ -277,6 +308,7 @@ async function registerNotificationActions() {
   LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
     const { actionId, notification, inputValue } = event;
     const extra = notification.extra || {};
+    if (!forActiveAccount(extra)) return refuseForeignReply(actionId, extra);
 
     if (actionId === 'reply' && inputValue) {
       // Quick reply: send via existing WS infrastructure
@@ -340,6 +372,8 @@ async function setupDeepLinks() {
   App.addListener('appUrlOpen', (data) => {
     console.log('[cap-bridge] Deep link:', data.url);
     const url = new URL(data.url);
+    // A notification's link carries its account (NotificationHelper.contentIntent)
+    if (!forActiveAccount({ account: url.searchParams.get('account') })) return;
 
     // mycelium://invite/<token>
     if (url.hostname === 'invite' || url.pathname.startsWith('/invite/')) {

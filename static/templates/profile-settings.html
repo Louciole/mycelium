@@ -4,12 +4,12 @@
     <div class="half vertical">
         <h3>${_t("NOM D'AFFICHAGE")}</h3>
         <label>
-            <input type="text" id="display-name-input" value="${global.user.display}" oninput="updatePreview('formUser', event, 'global.user.display')">
+            <input type="text" id="display-name-input" value="${global.user.display}" oninput="updatePreview('formUser', event, 'global.user.display')" onkeydown="saveOnEnter(event, 'formUser')">
         </label>
         <hr>
         <h3>${_t("PRONOMS")}</h3>
         <label>
-            <input type="text" id="pronouns-input" value="${global.user.pronouns ? global.user.pronouns : ''}"  oninput="updatePreview('formUser', event, 'global.user.pronouns ? global.user.pronouns : emptyStr')">
+            <input type="text" id="pronouns-input" value="${global.user.pronouns ? global.user.pronouns : ''}"  oninput="updatePreview('formUser', event, 'global.user.pronouns ? global.user.pronouns : emptyStr')" onkeydown="saveOnEnter(event, 'formUser')">
         </label>
         <hr>
         <h3>${_t("A PROPOS DE MOI")}</h3>
@@ -31,11 +31,11 @@
         <h3>${_t("APERCU")}</h3>
         <div class="user-profile">
             <div class="banner" onclick="openBannerEditor()">
-                ${Subscribe('global.user.banner',()=>{return global.user.banner ? 'background-image: url(/static/attachments/'+global.user.banner+');' : '';},"banner",{"target":"style"})}
+                ${Subscribe('global.user.banner',()=>{return global.user.banner ? 'background-image: url(' + attachmentUrl(global.user.banner)+');' : '';},"banner",{"target":"style"})}
                 <div class="edit"><img src="/static/icons/material/edit.svg"/></div>
             </div>
             <div class="profil-picture" onclick="toggleModale('editPfp',event)">
-                ${Subscribe('global.user.pfp',()=>{return '<img style="height: 100%;width: 100%;position: absolute" src="/static/attachments/'+global.user?.pfp+'" alt="user profile picture">';})}
+                ${Subscribe('global.user.pfp',()=>{return '<img style="height: 100%;width: 100%;position: absolute" src="' + attachmentUrl(global.user?.pfp)+'" alt="user profile picture">';})}
                 <div class="edit"><img src="/static/icons/material/edit.svg"/></div>
             </div>
             <div class="profil-wrapper">

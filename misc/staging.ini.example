@@ -49,3 +49,10 @@ API_KEY =
 API_KEY_MODE = query
 API_KEY_HEADER = apikey
 OPERATORS = {"stib":{"label":"STIB/MIVB"},"tec":{"label":"TEC"}}
+
+[CONTENT]
+# Separate cookieless site serving uploads (misc/nginx_staging, content block)
+ORIGIN = https://mycelium-staging.kip.yt
+# Random; nginx gets it from here (`vesta nginx setup staging` fills misc/nginx_staging)
+SECRET = CHANGE_ME
+TTL = 3600

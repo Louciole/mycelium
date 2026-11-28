@@ -3,6 +3,7 @@ import { loginUser } from './helpers/authHelpers.mjs';
 import { waitForAppReady } from './helpers/callHelpers.mjs';
 import { createServerViaUi, openServerFromSidebarById } from './helpers/serverHelpers.mjs';
 import { reloadAndWaitForApp } from './helpers/messagingHelpers.mjs';
+import { acceptDialog } from './helpers/dialogHelpers.mjs';
 
 const TEST_TIMEOUT = 120000;
 
@@ -56,18 +57,33 @@ async function createTextualChannelViaUi(page) {
     return channelId;
 }
 
-// ─── Category helpers (no direct UI button — API calls only) ──────────────────
+// ─── Sidebar UI helpers ───────────────────────────────────────────────────────
 
-async function createCategory(page, serverId) {
-    return apiPost(page, `/edit_server_category?server_id=${serverId}&action=create`);
+const MENU = '#channel-menu';
+
+/** Right-click on a sidebar item, then one item of its menu (channel-menu-*.html). */
+async function sidebarMenu(page, selector, itemId) {
+    await page.locator(selector).click({ button: 'right' });
+    await expect(page.locator(MENU)).toBeVisible();
+    await page.locator(`${MENU} #${itemId}`).click();
 }
 
-async function renameCategory(page, serverId, catId, name) {
-    return apiPost(page, `/edit_server_category?server_id=${serverId}&action=edit&field=name&value=${encodeURIComponent(name)}&targetId=${catId}`);
+/** Status of the `endpoint` request (its URL containing `marker`) that `trigger()` sends. */
+async function requestStatus(page, endpoint, marker, trigger) {
+    const response = page.waitForResponse((r) => r.url().includes(`/${endpoint}?`) && r.url().includes(marker));
+    await trigger();
+    return (await response).status();
 }
 
-async function deleteCategory(page, serverId, catId) {
-    return apiPost(page, `/edit_server_category?server_id=${serverId}&action=delete&targetId=${catId}`);
+/** Server menu › "Créer une catégorie". Returns the new category ({id, name}). */
+async function createCategoryViaUi(page) {
+    const ids = () => page.evaluate(() => (window.global?.state?.currentServer?.dirs?.cat || []).map((c) => Number(c.id)));
+    const before = await ids();
+    await page.locator('#server-infos').click();
+    await page.locator('#server-settings .item[onclick="createCat()"]').click();
+    await expect.poll(async () => (await ids()).length, { timeout: 10000 }).toBe(before.length + 1);
+    return page.evaluate((prev) => (window.global.state.currentServer.dirs.cat)
+        .find((c) => !prev.includes(Number(c.id))), before);
 }
 
 // ─── Channel permission helpers ───────────────────────────────────────────────
@@ -102,20 +118,19 @@ test.describe('Server management — E2E', () => {
         const sidebarEntry = page.locator(`#channel-conv-${channelId}`);
         await expect(sidebarEntry).toBeVisible();
 
-        // ── 2. Rename via API, then check the sidebar label updates ───────────
+        // ── 2. Rename in the channel settings (sidebar right-click › Overview › save bar) ──
+        // Regression: the sidebar's data-type "conv" was sent as channel_type → 400
         const newName = `secret-room-${suffix}`;
-        const renameResult = await apiPost(
-            page,
-            `/edit_server_channel?server_id=${serverId}&action=edit&field=name&value=${encodeURIComponent(newName)}&targetId=${channelId}&channel_type=textual`,
-        );
-        expect(renameResult).toMatchObject({ status: 'ok' });
+        await sidebarMenu(page, `#channel-conv-${channelId}`, 'edit-channel-item');
+        await expect(page.locator('#channels-params')).toBeVisible({ timeout: 5000 });
+        await page.fill('#name-input', newName);
+        expect(await requestStatus(page, 'edit_server_channel', 'field=name',
+            () => page.press('#name-input', 'Enter'))).toBe(200);   // Enter = the save bar's button
+        await expect(page.locator('#formChannel')).toBeHidden();
+        await page.evaluate(() => window.closeMenu('#channels-params'));
 
-        // Force the frontend to refresh the server structure
-        await page.evaluate((id) => {
-            if (typeof window.loadServer === 'function') window.loadServer(id);
-        }, serverId);
-
-        // Sidebar entry text should eventually contain the new name
+        // Saved server side: still there once the server structure is reloaded
+        await page.evaluate((id) => window.loadServer(id), serverId);
         await expect(sidebarEntry).toContainText(newName, { timeout: 10000 });
 
         // ── 3. Toggle privacy on/off ──────────────────────────────────────────
@@ -125,18 +140,14 @@ test.describe('Server management — E2E', () => {
         const p2 = await toggleChannelPrivacy(page, channelId, 'textual');
         expect(p2.is_private).toBe(false);
 
-        // ── 4. Delete channel — sidebar entry must disappear ──────────────────
-        const delResult = await apiPost(
-            page,
-            `/edit_server_channel?server_id=${serverId}&action=delete&targetId=${channelId}&channel_type=textual`,
-        );
-        expect(delResult).toMatchObject({ status: 'ok' });
-
-        // Frontend should remove the entry after delete (either via WS push or reload)
-        await page.evaluate((id) => {
-            if (typeof window.loadServer === 'function') window.loadServer(id);
-        }, serverId);
+        // ── 4. Delete it from its settings ("Supprimer le salon") ─────────────
+        // (the right-click menu's delete is covered by channelMenu.spec)
+        await sidebarMenu(page, `#channel-conv-${channelId}`, 'edit-channel-item');
+        await page.locator('#channels-params .settings-delete-item').click();
+        expect(await requestStatus(page, 'edit_server_channel', 'action=delete', () => acceptDialog(page))).toBe(200);
+        // The sidebar follows on its own, no reload
         await sidebarEntry.waitFor({ state: 'detached', timeout: 10000 });
+        await expect(page.locator('#channels-params')).toBeHidden();
 
         // ── 5. Reload and confirm channel is gone from state ──────────────────
         await reloadAndWaitForApp(page);
@@ -151,7 +162,7 @@ test.describe('Server management — E2E', () => {
         expect(stillExists).toBe(false);
     });
 
-    test('Category lifecycle: create, rename, assign channel, verify sidebar, delete', async ({ page }) => {
+    test('Category lifecycle through the UI: create, rename, move a channel in, delete', async ({ page }) => {
         const suffix = Date.now();
         await loginUser(page, `e2e_smgmt_cat_${suffix}`);
         await waitForAppReady(page);
@@ -159,44 +170,55 @@ test.describe('Server management — E2E', () => {
         const serverId = await createServerViaUi(page);
         await openServerFromSidebarById(page, serverId);
 
-        // ── 1. Create a category via API ──────────────────────────────────────
-        const cat = await createCategory(page, serverId);
-        expect(cat.id).toBeTruthy();
+        // ── 1. Server menu › Créer une catégorie ──────────────────────────────
+        const cat = await createCategoryViaUi(page);
         expect(cat.name).toBe('New Category');
+        const catTitle = `.title[data-type="cat"][data-id="${cat.id}"]`;
+        await expect(page.locator(catTitle)).toBeVisible();
 
-        // ── 2. Rename it ──────────────────────────────────────────────────────
+        // ── 2. Rename it: right-click › Modifier la catégorie › save bar ──────
         const catName = `My Category ${suffix}`;
-        await renameCategory(page, serverId, cat.id, catName);
+        await sidebarMenu(page, catTitle, 'edit-cat-item');
+        await expect(page.locator('#cat-params')).toBeVisible({ timeout: 5000 });
+        await page.fill('#cat-name-input', catName);
+        expect(await requestStatus(page, 'edit_server_category', 'field=name',
+            () => page.press('#cat-name-input', 'Enter'))).toBe(200);
+        await expect(page.locator('#formCat')).toBeHidden();
+        await page.evaluate(() => window.closeMenu('#cat-params'));
+        await expect(page.locator(catTitle)).toContainText(catName.toUpperCase());
 
-        // ── 3. Create a textual channel via the frontend function ──────────────
+        // ── 3. A channel, moved in with right-click › Déplacer vers… ──────────
         const channelId = await createTextualChannelViaUi(page);
-        await expect(page.locator(`#channel-conv-${channelId}`)).toBeVisible();
+        await page.locator(`#channel-conv-${channelId}`).click({ button: 'right' });
+        await page.locator('#channel-menu-move').hover();
+        expect(await requestStatus(page, 'edit_server_channel', 'field=category',
+            () => page.locator('.ctx-submenu .ctx-item').filter({ hasText: catName }).click())).toBe(200);
+        await expect(page.locator(`.group:has(${catTitle}) #channel-conv-${channelId}`)).toBeVisible();
 
-        // Assign channel to the category
-        await apiPost(
-            page,
-            `/edit_server_channel?server_id=${serverId}&action=edit&field=category&value=${cat.id}&targetId=${channelId}&channel_type=textual`,
-        );
-
-        // ── 4. Reload and verify channel is under the category in state ────────
+        // ── 4. Reload: the name and the channel's category were saved ─────────
         await reloadAndWaitForApp(page);
         await openServerFromSidebarById(page, serverId);
 
-        const catChannels = await page.evaluate(({ srvId, catId }) => {
+        const saved = await page.evaluate(({ srvId, catId, chId }) => {
             const server = window.global?.state?.currentServer;
-            if (!server || Number(server.id) !== Number(srvId)) return [];
-            return (server.dirs?.channels || []).filter((ch) => Number(ch.category) === Number(catId));
-        }, { srvId: serverId, catId: cat.id });
+            if (!server || Number(server.id) !== Number(srvId)) return null;
+            return {
+                name: (server.dirs?.cat || []).find((c) => Number(c.id) === Number(catId))?.name,
+                category: (server.dirs?.channels || []).find((c) => Number(c.id) === Number(chId))?.category,
+            };
+        }, { srvId: serverId, catId: cat.id, chId: channelId });
+        expect(saved).toEqual({ name: catName, category: cat.id });
+        await expect(page.locator(`.group:has(${catTitle}) #channel-conv-${channelId}`)).toBeVisible({ timeout: 10000 });
 
-        expect(catChannels.length).toBeGreaterThanOrEqual(1);
-        expect(Number(catChannels[0].id)).toBe(channelId);
-
-        // Channel sidebar entry still visible after reload
-        await expect(page.locator(`#channel-conv-${channelId}`)).toBeVisible({ timeout: 10000 });
-
-        // ── 5. Cleanup: delete channel then category ──────────────────────────
-        await apiPost(page, `/edit_server_channel?server_id=${serverId}&action=delete&targetId=${channelId}&channel_type=textual`);
-        await deleteCategory(page, serverId, cat.id);
+        // ── 5. Delete it from its settings: its channel moves out, and stays ──
+        // (the right-click menu's delete is covered by channelMenu.spec)
+        await sidebarMenu(page, catTitle, 'edit-cat-item');
+        await page.locator('#cat-params .item.crit').click();
+        expect(await requestStatus(page, 'edit_server_category', 'action=delete', () => acceptDialog(page))).toBe(200);
+        await expect(page.locator(catTitle)).toHaveCount(0, { timeout: 10000 });
+        await expect(page.locator(`#channel-conv-${channelId}`)).toBeVisible();
+        expect(await page.evaluate(({ catId }) =>
+            (window.global.state.currentServer.dirs.cat || []).some((c) => Number(c.id) === Number(catId)), { catId: cat.id })).toBe(false);
     });
 
     test('Role lifecycle: create, assign to private channel, permissions visible, delete', async ({ page }) => {
@@ -232,7 +254,7 @@ test.describe('Server management — E2E', () => {
         await apiPost(page, `/edit_server_role?server_id=${serverId}&action=delete&targetId=${roleId}`);
     });
 
-    test('Non-textual channel types (vocal, drive) created via UI appear in sidebar', async ({ page }) => {
+    test('Non-textual channel types (vocal, drive): created, shown in the sidebar, deleted from it', async ({ page }) => {
         const suffix = Date.now();
         await loginUser(page, `e2e_smgmt_types_${suffix}`);
         await waitForAppReady(page);
@@ -274,13 +296,20 @@ test.describe('Server management — E2E', () => {
         expect(driveId).toBeTruthy();
         await expect(page.locator(`#channel-drive-${driveId}`)).toBeVisible({ timeout: 10000 });
 
-        // ── Delete both via API and verify they leave the sidebar ─────────────
-        await apiPost(page, `/edit_server_channel?server_id=${serverId}&action=delete&targetId=${vocalId}&channel_type=vocal`);
-        await apiPost(page, `/edit_server_channel?server_id=${serverId}&action=delete&targetId=${driveId}&channel_type=drive`);
+        // ── Delete both with right-click › Supprimer le salon ─────────────────
+        for (const [type, id] of [['vocal', vocalId], ['drive', driveId]]) {
+            await sidebarMenu(page, `#channel-${type}-${id}`, 'channel-menu-delete');
+            expect(await requestStatus(page, 'edit_server_channel', `channel_type=${type}`, () => acceptDialog(page))).toBe(200);
+            await page.locator(`#channel-${type}-${id}`).waitFor({ state: 'detached', timeout: 10000 });
+        }
 
-        await page.evaluate((id) => { if (typeof window.loadServer === 'function') window.loadServer(id); }, serverId);
-
-        await page.locator(`#channel-vocal-${vocalId}`).waitFor({ state: 'detached', timeout: 10000 });
-        await page.locator(`#channel-drive-${driveId}`).waitFor({ state: 'detached', timeout: 10000 });
+        // Gone server side too
+        await reloadAndWaitForApp(page);
+        await openServerFromSidebarById(page, serverId);
+        const left = await page.evaluate(({ v, d }) => {
+            const dirs = window.global.state.currentServer.dirs;
+            return [(dirs.vocals || []).some((c) => Number(c.id) === v), (dirs.drives || []).some((c) => Number(c.id) === d)];
+        }, { v: vocalId, d: driveId });
+        expect(left).toEqual([false, false]);
     });
 });

@@ -1,9 +1,9 @@
 <h1>${_t("Mon Compte")}</h1>
 <div class="user-profile">
     <div class="banner">
-        ${Subscribe('global.user.banner',()=>{return global.user.banner ? 'background-image: url(/static/attachments/'+global.user.banner+');' : '';},"banner",{"target":"style"})}
+        ${Subscribe('global.user.banner',()=>{return global.user.banner ? 'background-image: url(' + attachmentUrl(global.user.banner)+');' : '';},"banner",{"target":"style"})}
     </div>
-    ${Subscribe('global.user.pfp',()=>{return 'background-image:url(/static/attachments/'+global.user?.pfp+');'},"profil-picture",{"target":"style"})}
+    ${Subscribe('global.user.pfp',()=>{return 'background-image:url(' + attachmentUrl(global.user?.pfp)+');'},"profil-picture",{"target":"style"})}
     <div class="profil-wrapper">
         <div class="profil-badges">
             <div class="name">${Subscribe('global.user.display',()=>{return(global.user.display)})}</div>

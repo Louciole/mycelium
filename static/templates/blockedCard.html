@@ -1,18 +1,18 @@
 <div class="item">
     <div class="container">
         <div class="inline">
-            <div class="pfp green" data-content="()=>{return 'background-image:url(/static/attachments/'+global.users[element.blocked]?.pfp+');'}" style="background-image:url(/static/attachments/${global.users[element.blocked].pfp}">
+            <div class="pfp green" data-content="()=>{return 'background-image:url(' + attachmentUrl(global.users[element.blocked]?.pfp)+');'}" style="background-image:url(${escapeHTML(attachmentUrl(global.users[element.blocked].pfp))}">
                 <div class="activity-wrapper">
                     <div class="activity ${global.users[element.blocked].status.icon}"></div>
                 </div>
             </div>
             <div class="vertical">
-                <h5>${global.users[element.blocked].display}</h5>
-                <p>${global.users[element.blocked].status.text}</p>
+                <h5>${escapeHTML(global.users[element.blocked].display)}</h5>
+                <p>${escapeHTML(global.users[element.blocked].status.text)}</p>
             </div>
         </div>
         <div class="inline reverse">
-            <div class="action">
+            <div class="action" onclick="unblockUser(${element.blocked}, ${element.id})">
                 <span class="tooltip bottom" >${_t("Unblock")}</span>
                 <img class="icon medium" src="/static/icons/material/groupadd.svg">
             </div>

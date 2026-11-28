@@ -102,7 +102,7 @@ async function delMsg(msg_id){
     if (await uiConfirm(_t('Voulez-vous vraiment supprimer ce message ?'), {danger: true, confirmLabel: _t("Delete")})) {
 
         const onload = function() { // request successful
-            // Other members get a message_deleted WS notif; the deleter doesn't.
+            // Right away here; the other tabs/devices (ours included) on the message_deleted WS notif.
             if (this.status === 200) window.removeMessageLocally?.(msg_id)
         };
         xhr("delete_message?message_id="+msg_id, onload)
@@ -141,7 +141,7 @@ function saveEdition(id){
         cancelEdition(id)
     }
 
-    xhr("edit_message?message_id=".concat(id,"&content=",encodeURIComponent(trimmedContent)), onEdited)
+    xhr("edit_message?message_id=".concat(id,"&content=",encodeURIComponent(trimmedContent)) + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''), onEdited)
 }
 window.saveEdition = saveEdition
 

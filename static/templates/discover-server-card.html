@@ -2,7 +2,7 @@
     <div class="server-card-banner" style="${discoverBannerStyle(element)}"></div>
     <div class="server-card-body">
         <div class="server-card-icon">
-            ${element.pfp ? '<img src="/static/attachments/' + encodeURIComponent(element.pfp) + '" alt="">' : escapeHTML(getSlug(element.name))}
+            ${element.pfp ? '<img src="' + attachmentUrl(element.pfp)+ '" alt="">' : escapeHTML(getSlug(element.name))}
         </div>
         <h3>${escapeHTML(element.name)}</h3>
         <p class="server-description">${element.description ? escapeHTML(element.description) : _t('Aucune description')}</p>

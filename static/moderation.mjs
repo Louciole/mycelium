@@ -123,6 +123,8 @@ function renderModActions() {
     const serv = global.state.isServer ? global.state.currentServer : null;
     const moderatable = !!(serv?.members?.[targetId] && serv.owner !== targetId);
     return fillWith("mod-actions", [{
+        targetId,
+        blocked: window.isBlockedUser ? window.isBlockedUser(targetId) : false,
         canTimeout: moderatable && canModerate("timeout-members"),
         canKick: moderatable && canModerate("kick-members"),
         canBan: moderatable && canModerate("ban-members"),
@@ -223,7 +225,7 @@ async function opDeleteMessage(messageId, reportId) {
     xhr(`platform_delete_message?message_id=${messageId}&reason=${encodeURIComponent(reason)}`,
         function () {
             if (this.status === 200) {
-                removeMessageLocally(messageId);
+                window.removeMessageLocally?.(messageId);  // main.mjs
                 if (reportId) resolveReport(reportId, 'actioned');
                 else { renderReports(); renderPlatformLog(); }
             }
@@ -276,16 +278,6 @@ window.renderPlatformLog = renderPlatformLog;
 // Live effects (moderator's own actions + WS notifications, see ws/onMessage.mjs)
 // ---------------------------------------------------------------------------
 
-function removeMessageLocally(msgId) {
-    for (const cid in (global.convs || {})) {
-        if (global.convs[cid]?.messages?.[msgId] !== undefined) {
-            try { deleteElementDict(`global.convs[${cid}].messages`, msgId); } catch (e) {}
-            break;
-        }
-    }
-    document.getElementById("message-" + msgId)?.closest(".group")?.remove();
-}
-window.removeMessageLocally = removeMessageLocally;
 
 // A member left the server (kick/ban): drop them from the member list.
 function removeServerMember(serverId, accountId) {

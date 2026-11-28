@@ -129,7 +129,7 @@ function renderPopup() {
         switch (c.type) {
             case "user":
                 html += `<div class="mention-ac-item ${selected}" data-index="${i}" onmousedown="mentionSelect(${i})">
-                    <div class="mention-ac-avatar" style="${c.pfp ? "background-image:url(/static/attachments/" + escapeHTML(c.pfp) + ")" : ""}"></div>
+                    <div class="mention-ac-avatar" style="${c.pfp ? "background-image:url(" + escapeHTML(attachmentUrl(c.pfp))+ ")" : ""}"></div>
                     <div class="mention-ac-info">
                         <span class="mention-ac-name">${escapeHTML(c.display)}</span>
                         <span class="mention-ac-sub">${escapeHTML(c.username || "")}</span>

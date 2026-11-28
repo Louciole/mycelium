@@ -1,6 +1,6 @@
 <div class="container">
     <div class="item serveur" id="server-item-${element.id}" onclick="goToServer(event,${element.id})">
-        ${element?.pfp ? '<img src="/static/attachments/' + element.pfp + '">': escapeHTML(getSlug(element.name))}
+        ${element?.pfp ? '<img src="' + attachmentUrl(element.pfp)+ '">': escapeHTML(getSlug(element.name))}
     </div>
     ${Subscribe('global.user.server_unread', (id) => {
         return (global.user?.server_unread?.[String(id)] || 0) > 0 ? 'smol' : ''

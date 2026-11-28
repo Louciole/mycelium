@@ -28,6 +28,7 @@ public class NotificationReplyReceiver extends BroadcastReceiver {
         final String convId = intent.getStringExtra(MyceliumMessagingService.EXTRA_CONV_ID);
         final String serverId = intent.getStringExtra(MyceliumMessagingService.EXTRA_SERVER_ID);
         final int notifId = intent.getIntExtra(MyceliumMessagingService.EXTRA_NOTIF_ID, -1);
+        final String account = intent.getStringExtra(MyceliumMessagingService.EXTRA_ACCOUNT);
 
         if (reply == null || reply.toString().trim().isEmpty() || convId == null) {
             return;
@@ -42,13 +43,16 @@ public class NotificationReplyReceiver extends BroadcastReceiver {
         if (serverId != null) {
             data.put("serverId", serverId);
         }
+        if (account != null) {
+            data.put("account", account);
+        }
 
         // Show the user's reply in the thread right away (optimistic UI).
         NotificationHelper.appendOwnReply(appCtx, data, notifId, text);
 
         // Keep the receiver (and process) alive until the send completes.
         final PendingResult pending = goAsync();
-        ReplySender.sendMessage(convId, text, success -> {
+        ReplySender.sendMessage(account, convId, text, success -> {
             if (!success) {
                 NotificationHelper.markReplyFailed(appCtx, data, notifId, text);
             }

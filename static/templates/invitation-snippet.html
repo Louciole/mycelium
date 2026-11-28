@@ -3,7 +3,7 @@
     <div class="inline">
         ${Subscribe('global.state.serverPfp', () => {
             const inner = global.state.serverPfp
-                ? '<img src="/static/attachments/' + escapeHTML(global.state.serverPfp) + '" alt="">'
+                ? '<img src="' + escapeHTML(attachmentUrl(global.state.serverPfp))+ '" alt="">'
                 : (global.state.serverName ? escapeHTML(global.state.serverName.charAt(0).toUpperCase()) : '')
             return '<div class="circle">' + inner + '</div>'
         }, 'invite-circle')}

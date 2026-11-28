@@ -8,7 +8,8 @@
  *   judges each one: a refused operation is dropped here alone, the others stay.
  * - Live: the tab joins the note's room on the WebSocket (note_join) and receives the new
  *   operations in order (note_ops); a gap is filled from note_sync.
- * - Offline: the log and the pending operations live in IndexedDB, per account. A tab holds
+ * - Offline: the log and the pending operations live in IndexedDB, per account (each account
+ *   of the device keeps its own until it logs out, see accounts.mjs). A tab holds
  *   a Web Lock named after its client id and writes only its own pending operations; those
  *   of a tab that went away (its lock is free) are taken over and sent by the next tab that
  *   opens the note.
@@ -17,6 +18,7 @@
  *   opened, a row whose fingerprint differs from this tab's copy is written again.
  */
 import {xhr} from "../framework/templating.mjs"
+import {cookieAccount, pageAccount} from "../framework/account.mjs"
 import {NoteDoc, BLOCK_FIELDS, FIELD_DEFAULTS, MAX_INSERT, MAX_RANGES, MAX_DELETE_SPAN, MAX_INDENT} from "../crdt/doc.mjs"
 import {UndoManager} from "../crdt/undo.mjs"
 import {keyToFloat, isKey} from "../crdt/keys.mjs"
@@ -31,6 +33,24 @@ const CACHE_DB = "mycelium-notes"
 const LOCK_PREFIX = "mycelium-note-client-"
 
 const syncs = new Map()        // channel → NoteSync, the most recently opened last
+
+/**
+ * The device switched to another account (this tab or another one, see framework/account.mjs):
+ * the cookies are no longer this page's account, nothing is sent until the page reloads.
+ * The pending operations stay in IndexedDB under their account, which sends them when it's back.
+ * document.cookie shows the new cookies a moment after requests already carry them: this tab
+ * holds its sends from the switch request on (holdNoteSends), and the server refuses a push
+ * that arrives as another account than its own (note_push `account`, a 409).
+ */
+let held = false
+const accountLeft = () => held || (pageAccount !== null && cookieAccount() !== pageAccount)
+
+/** This tab is changing the device's account (accounts.mjs): nothing is sent; false: it failed. */
+export function holdNoteSends(hold = true) {
+    held = hold
+    if (hold) return
+    for (const sync of syncs.values()) if (sync._unsent().ops.length) sync.pushSoon()
+}
 
 const randomClientId = () => {
     const words = crypto.getRandomValues(new Uint32Array(2))
@@ -343,7 +363,7 @@ export class NoteSync {
     }
 
     _push() {
-        if (this._pushing || this.disposed) return
+        if (this._pushing || this.disposed || accountLeft()) return
         // The operations of a tab that went away first (they are older), then this tab's
         const {orphan, client, ops: unsent} = this._unsent()
         const ops = takeBatch(unsent)
@@ -365,6 +385,8 @@ export class NoteSync {
                 // Not in the room: the confirmations won't come by themselves
                 if (!sync.joined) sync.fetchMissing().catch(() => {})
                 if (sync._unsent().ops.length) sync.pushSoon()
+            } else if (this.status === 409) {
+                sync._retryLater()   // it went as another account (the device switched): refused, kept
             } else if (this.status === 403 && orphan) {
                 // A closed tab of another account on this device, or rights taken away
                 sync._dropRefused(client, orphan.ops.map(op => op.k))
@@ -375,7 +397,7 @@ export class NoteSync {
             } else {
                 sync._retryLater()
             }
-        }, "POST", true, {client, ops})
+        }, "POST", true, {client, ops, account: this.account})
         request.onerror = () => {
             sync._pushing = false
             sync._retryLater()
@@ -632,6 +654,10 @@ export class NoteSync {
      * (the server skips what it already has). IndexedDB keeps them, and the log, for the next tab.
      */
     flushOnExit() {
+        if (accountLeft()) {   // they would go out as another account: they wait in IndexedDB
+            if (!this.disposed) this.saveCache()
+            return
+        }
         const batches = this.orphans.map(o => ({client: o.client, ops: o.ops}))
         if (this.pending.length) batches.push({client: this.clientId, ops: this.pending})
         let budget = KEEPALIVE_BUDGET
@@ -639,7 +665,7 @@ export class NoteSync {
             for (let ops = all; ops.length;) {
                 const batch = takeBatch(ops)
                 ops = ops.slice(batch.length)
-                const body = JSON.stringify({client, ops: batch})
+                const body = JSON.stringify({client, ops: batch, account: this.account})
                 const keepalive = body.length <= budget   // the limit is shared by every request in flight
                 if (keepalive) budget -= body.length
                 fetch("note_push?channel=" + this.channel, {
@@ -729,7 +755,10 @@ const STORES = ["notes", "ops", "pending"]
 let dbPromise = null
 
 function cacheDB(account) {
-    if (account === null) return Promise.resolve(null)
+    return account === null ? Promise.resolve(null) : openCache()
+}
+
+function openCache() {
     if (!dbPromise) {
         dbPromise = new Promise((resolve) => {
             try {
@@ -748,20 +777,33 @@ function cacheDB(account) {
             } catch (e) {
                 resolve(null)
             }
-        }).then((db) => db && purgeOtherAccounts(db, account))
+        })
     }
     return dbPromise
 }
 
-/** Another account used this device before: its notes go. */
-function purgeOtherAccounts(db, account) {
+// An account's records, whichever type its id was stored with (arrays sort after every key)
+const accountKeys = (account) => [...new Set([Number(account), String(account)])]
+    .filter(a => typeof a === "string" || Number.isInteger(a))
+const accountRange = (account) => IDBKeyRange.bound([account], [account, []])
+
+/** Delete the records of every account `drop(storedAccountId)` is true for. */
+async function deleteAccounts(drop) {
+    const db = await openCache()
+    if (!db) return
     return new Promise((resolve) => {
         const tx = db.transaction(STORES, "readwrite")
         for (const name of STORES) {
-            tx.objectStore(name).delete(IDBKeyRange.upperBound([account], true))
-            tx.objectStore(name).delete(IDBKeyRange.lowerBound([account, Infinity], true))
+            const store = tx.objectStore(name)
+            store.openKeyCursor().onsuccess = (e) => {
+                const cursor = e.target.result
+                if (!cursor) return
+                const account = cursor.key[0]
+                if (drop(account)) store.delete(accountRange(account))
+                cursor.continue([account, []])   // the next account
+            }
         }
-        tx.oncomplete = tx.onerror = tx.onabort = () => resolve(db)
+        tx.oncomplete = tx.onerror = tx.onabort = () => resolve()
     })
 }
 
@@ -807,8 +849,18 @@ async function cacheDelete(account, channel) {
     })
 }
 
-/** Logout (main.mjs): every note cached on this device goes. */
-export async function clearNotesCache() {
+/**
+ * Logout (main.mjs): the notes cached for `account` go, or every note of this device without
+ * one (account deletion). The other accounts of the device keep theirs.
+ */
+export async function clearNotesCache(account = undefined) {
+    if (account != null) {
+        const ids = new Set(accountKeys(account))
+        for (const sync of [...syncs.values()]) {
+            if (ids.has(sync.account)) sync.dispose({save: false})   // its records go just below
+        }
+        return deleteAccounts(a => ids.has(a))
+    }
     for (const sync of [...syncs.values()]) sync.dispose({save: false})   // the database goes anyway
     const db = await dbPromise?.catch(() => null)
     db?.close()
@@ -817,6 +869,17 @@ export async function clearNotesCache() {
         const request = indexedDB.deleteDatabase(CACHE_DB)
         request.onsuccess = request.onerror = request.onblocked = () => resolve()
     })
+}
+
+/** Keep only the notes of these accounts, the ones still logged in on this device (accounts.mjs). */
+export function pruneNotesCache(accounts) {
+    const keep = new Set(accounts.flatMap(accountKeys))
+    return deleteAccounts(a => !keep.has(a))
+}
+
+/** Write every open note's pending operations to IndexedDB now (before a switch). */
+export function saveNotes() {
+    return Promise.all([...syncs.values()].map(sync => sync.saveCache().catch(() => {})))
 }
 
 // Pending operations leave with the page (and reach IndexedDB) before the tab goes away

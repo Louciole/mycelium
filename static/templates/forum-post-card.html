@@ -1,6 +1,6 @@
 <div class="forum-post-card${element.thumbnail ? ' has-thumb' : ''}" onclick="goToForumPost(${element.id})">
     ${element.layout === 'gallery' ? (element.thumbnail
-        ? '<div class="forum-post-thumb" style="background-image:url(/static/attachments/'+encodeURI(element.thumbnail)+')"></div>'
+        ? '<div class="forum-post-thumb" style="background-image:url(' + attachmentUrl(element.thumbnail)+')"></div>'
         : element.snippet ? '<div class="forum-post-thumb text">'+escapeHTML(element.snippet)+'</div>'
         : '<div class="forum-post-thumb empty"><img class="icon" src="/static/icons/material/message.svg"/></div>') : ''}
     <div class="forum-post-card-main">
@@ -18,5 +18,5 @@
             <span>${forumDate(element.last_activity || element.created_at)}</span>
         </div>
     </div>
-    ${element.layout !== 'gallery' && element.thumbnail ? '<div class="forum-post-thumb" style="background-image:url(/static/attachments/'+encodeURI(element.thumbnail)+')"></div>' : ''}
+    ${element.layout !== 'gallery' && element.thumbnail ? '<div class="forum-post-thumb" style="background-image:url(' + attachmentUrl(element.thumbnail)+')"></div>' : ''}
 </div>

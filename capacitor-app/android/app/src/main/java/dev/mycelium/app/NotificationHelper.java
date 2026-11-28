@@ -40,13 +40,17 @@ final class NotificationHelper {
     /**
      * Stable notification id per place so messages thread together. A DM and a
      * channel can share the same numeric id (different tables), so channels are
-     * namespaced with the serverId to avoid collisions.
+     * namespaced with the serverId to avoid collisions; and per account, so two
+     * accounts of the device never share a thread (or a reply intent).
      */
-    static int idFor(String convId, String serverId) {
+    static int idFor(String convId, String serverId, String account) {
         if (convId == null) {
             return "misc".hashCode();
         }
         String key = (serverId != null) ? ("chan:" + serverId + ":" + convId) : ("conv:" + convId);
+        if (account != null) {
+            key = "acct:" + account + ":" + key;
+        }
         return key.hashCode();
     }
 
@@ -63,7 +67,7 @@ final class NotificationHelper {
         String channelId = "call".equals(type) ? "calls" : "messages";
         ensureChannel(ctx, channelId);
 
-        int notifId = idFor(convId, serverId);
+        int notifId = idFor(convId, serverId, data.get("account"));
         NotificationCompat.Builder b = baseBuilder(ctx, channelId, data, notifId, isMessage);
 
         if (isMessage) {
@@ -157,7 +161,8 @@ final class NotificationHelper {
                     .setAction(MyceliumMessagingService.ACTION_REPLY)
                     .putExtra(MyceliumMessagingService.EXTRA_CONV_ID, data.get("convId"))
                     .putExtra(MyceliumMessagingService.EXTRA_SERVER_ID, data.get("serverId"))
-                    .putExtra(MyceliumMessagingService.EXTRA_NOTIF_ID, notifId);
+                    .putExtra(MyceliumMessagingService.EXTRA_NOTIF_ID, notifId)
+                    .putExtra(MyceliumMessagingService.EXTRA_ACCOUNT, data.get("account"));
 
             PendingIntent replyPI = PendingIntent.getBroadcast(
                     ctx, notifId, replyIntent,
@@ -187,6 +192,11 @@ final class NotificationHelper {
         } else if (convId != null) {
             // Direct message → open the conversation.
             uri = Uri.parse("mycelium://conv/" + convId);
+        }
+        // The account it's for: the app ignores a tap meant for another account (capacitor-bridge.mjs)
+        String account = data.get("account");
+        if (uri != null && account != null) {
+            uri = uri.buildUpon().appendQueryParameter("account", account).build();
         }
         Intent intent = (uri != null)
                 ? new Intent(Intent.ACTION_VIEW, uri).setPackage(ctx.getPackageName())

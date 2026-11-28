@@ -2,7 +2,6 @@ import json
 import mimetypes
 import os
 import re
-from urllib.parse import quote
 
 from vesta import HTTPError
 from constants import PHOTON_ORIGIN
@@ -159,9 +158,11 @@ class DriveManager:
                 mime_type = "application/octet-stream"
             content = f"data:{mime_type};base64,{content}"
 
-        parts = filename.rsplit('.')
-        name = parts[0]
-        ext = parts[1] if len(parts) > 1 else ''
+        # True final extension (a filename may hold several dots) — this is what
+        # lands on disk and drives the content-type nginx serves. Any type is
+        # allowed: active ones (HTML, SVG, JS…) are made inert where they're
+        # served — /static/attachments/ is sandboxed (misc/nginx_*).
+        ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ''
 
         # Approximate file size from base64 length
         content_data = content.split(",")[1] if "," in content else content
@@ -172,7 +173,11 @@ class DriveManager:
         if drive:
             self.srv._checkQuota(drive["server"], file_size)
 
-        filepath = self.srv.saveFile(content, name=name, ext=ext, category=f"drive_{drive_id}")
+        # Store content-addressed: name omitted -> saveFile uses sha256(content),
+        # so the on-disk path can't be guessed/enumerated via /static/attachments/
+        # (private drive files must not be reachable by their original name). The
+        # human-readable name lives only in drive_file.filename.
+        filepath = self.srv.saveFile(content, ext=ext, category=f"drive_{drive_id}")
 
         file_id = self.srv.db.insertDict("drive_file", {
             "drive_channel": drive_id,
@@ -306,28 +311,8 @@ class DriveManager:
             raise HTTPError(self.srv.response, 404, "File not found")
 
         self._get_drive_access(file_info["drive_channel"], uid)
-
-        filepath = self.srv.path + "/static/attachments/" + file_info["filepath"]
-        if not os.path.exists(filepath):
-            raise HTTPError(self.srv.response, 404, "File not found on disk")
-
-        mime_type, _ = mimetypes.guess_type(file_info["filename"])
-        if not mime_type:
-            mime_type = "application/octet-stream"
-
-        with open(filepath, 'rb') as fh:
-            file_content = fh.read()
-
-        # ASCII fallback + RFC 5987 UTF-8 name: quotes, newlines or accents in a
-        # filename must not break (or inject into) the header.
-        fallback = re.sub(r'[^A-Za-z0-9._ -]', '_', file_info["filename"]) or "download"
-        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(file_info['filename'], safe='')}"
-
         self._add_cors_headers()
-        self.srv.response.headers.append(('Content-Type', mime_type))
-        self.srv.response.headers.append(('Content-Disposition', disposition))
-        self.srv.response.headers.append(('Content-Length', str(len(file_content))))
-        return file_content
+        return self.srv.send_download(file_info["filepath"], file_info["filename"])
 
     def _files_in_folder(self, drive_id, parent_folder):
         """List drive_file rows directly under ``parent_folder`` (None = root)."""
@@ -392,7 +377,7 @@ class DriveManager:
         content_data = content.split(",")[1] if "," in content else content
         new_size = int(len(content_data) * 3 / 4)
 
-        ext = new_name.rsplit('.', 1)[1] if '.' in new_name else ''
+        ext = new_name.rsplit('.', 1)[1].lower() if '.' in new_name else ''
 
         if mode == "new":
             new_name = self._unique_filename(drive_id, file_info.get("parent_folder"), new_name)

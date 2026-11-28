@@ -645,6 +645,8 @@ export let lang = {
     "OK": "OK",
     "Confirm": "Bestätigen",
     "Storage full": "Speicher voll",
+    "This file is too large to be sent.": "Diese Datei ist zu groß zum Senden.",
+    "File too large": "Datei zu groß",
     "Do you really want to remove {name} from your friends?": "Möchtest du {name} wirklich aus deinen Freunden entfernen?",
     "File \"{name}\" is too large. Maximum size is 50MB.": "Die Datei „{name}“ ist zu groß. Die maximale Größe beträgt 50 MB.",
     "Please provide a name for the API key": "Bitte gib einen Namen für den API-Schlüssel an",

@@ -5,7 +5,7 @@
 /mailing/dkim.txt
 /venv/
 /.venv/
-/static/*_filled
+*_filled
 crontab
 node_modules/
 yarn.lock

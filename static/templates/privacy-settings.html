@@ -1,0 +1,70 @@
+<div id="privacy-settings" class="voice-settings">
+<h1>${_t("Permissions de messages privés (MP)")}</h1>
+
+<!-- Scope selector: global for now. Per-server scope ("Tous les serveurs") is a
+     follow-up (would need a per-user-per-server overrides table). -->
+<p class="voice-hint">${_t("Ces réglages s'appliquent à tous les serveurs.")}</p>
+
+<div class="voice-option">
+    <div>
+        <strong>${_t("Messages privés")}</strong>
+        <p class="voice-hint">${_t("Autoriser les MP des autres membres de serveurs")}</p>
+    </div>
+    <label class="switch">
+        <input type="checkbox" id="privacy-dm_from_server_members" ${global.user.privacy?.dm_from_server_members ? 'checked' : ''} onchange="setPrivacyPref('dm_from_server_members', this.checked)">
+        <span class="slider"></span>
+    </label>
+</div>
+
+<!-- "Demandes de message" (dm_message_requests): hidden until the request inbox exists;
+     the server doesn't read the flag yet (server.py, dm_permission). -->
+
+<hr>
+
+<h1>${_t("Permissions des demandes d'ami")}</h1>
+<p class="voice-hint">${_t("Contrôle qui peut t'envoyer des demandes d'ami et comment celles-ci apparaissent.")}</p>
+
+<h3>${_t("Autoriser les demandes d'ami de…")}</h3>
+
+<div class="voice-option">
+    <div>
+        <strong>${_t("Tout le monde")}</strong>
+    </div>
+    <label class="switch">
+        <input type="checkbox" id="privacy-friend_req_everyone" ${global.user.privacy?.friend_req_everyone ? 'checked' : ''} onchange="setPrivacyPref('friend_req_everyone', this.checked)">
+        <span class="slider"></span>
+    </label>
+</div>
+
+<div class="voice-option">
+    <div>
+        <strong>${_t("Amis d'amis")}</strong>
+    </div>
+    <label class="switch">
+        <input type="checkbox" id="privacy-friend_req_fof" ${global.user.privacy?.friend_req_fof ? 'checked' : ''} onchange="setPrivacyPref('friend_req_fof', this.checked)">
+        <span class="slider"></span>
+    </label>
+</div>
+
+<div class="voice-option">
+    <div>
+        <strong>${_t("Membres du serveur")}</strong>
+        <p class="voice-hint">${_t("Les membres du serveur peuvent uniquement t'envoyer des demandes d'ami depuis les serveurs où tu autorises aussi les messages privés.")}</p>
+    </div>
+    <label class="switch">
+        <input type="checkbox" id="privacy-friend_req_server" ${global.user.privacy?.friend_req_server ? 'checked' : ''} onchange="setPrivacyPref('friend_req_server', this.checked)">
+        <span class="slider"></span>
+    </label>
+</div>
+
+<div class="voice-option">
+    <div>
+        <strong>${_t("Afficher les messages personnalisés")}</strong>
+        <p class="voice-hint">${_t("Affiche les messages personnalisés sur les demandes d'ami qu'on t'envoie. Si tu acceptes, le message apparaîtra toujours dans tes MP.")}</p>
+    </div>
+    <label class="switch">
+        <input type="checkbox" id="privacy-friend_req_show_messages" ${global.user.privacy?.friend_req_show_messages ? 'checked' : ''} onchange="setPrivacyPref('friend_req_show_messages', this.checked)">
+        <span class="slider"></span>
+    </label>
+</div>
+</div>

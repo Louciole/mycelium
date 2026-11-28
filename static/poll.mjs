@@ -1,5 +1,5 @@
 import global from "./framework/global.mjs"
-import {xhr} from "./framework/templating.mjs";
+import {xhr, escapeHTML} from "./framework/templating.mjs";
 import {handleMessageGroup} from "./crud.mjs";
 import {addElement} from "./framework/vesta.mjs";
 
@@ -104,7 +104,7 @@ function createPoll() {
         document.getElementById('poll-options-list').innerHTML = ''
     }
 
-    xhr("send_message?conv=" + encodeURI(JSON.stringify({id: global.state.activeConv})) + "&content=",
+    xhr("send_message?conv=" + encodeURI(JSON.stringify({id: global.state.activeConv})) + "&content=" + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''),
         onload, "POST", true, {poll: pollData})
 }
 window.createPoll = createPoll
@@ -148,7 +148,7 @@ function votePoll(pollId, messageId) {
         }
     }
 
-    xhr("vote_poll?poll_id=" + pollId + "&option_ids=" + encodeURIComponent(JSON.stringify(selectedIds)), onload)
+    xhr("vote_poll?poll_id=" + pollId + "&option_ids=" + encodeURIComponent(JSON.stringify(selectedIds)) + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''), onload)
 }
 window.votePoll = votePoll
 
@@ -193,7 +193,7 @@ function addUserPollOption(pollId, messageId, event) {
         input.value = ''
     }
 
-    xhr("add_poll_option?poll_id=" + pollId + "&text=" + encodeURIComponent(text), onload)
+    xhr("add_poll_option?poll_id=" + pollId + "&text=" + encodeURIComponent(text) + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''), onload)
 }
 window.addUserPollOption = addUserPollOption
 
@@ -290,7 +290,7 @@ function renderPollVotersContent() {
     for (const opt of data.options) {
         const voters = data.votes[String(opt.id)] || []
         const selected = opt.id === global.state.pollVotersSelectedOption ? 'selected' : ''
-        tabsHtml += `<div class="poll-voter-tab ${selected}" onclick="selectPollVotersOption(${opt.id})">${opt.text} (${voters.length})</div>`
+        tabsHtml += `<div class="poll-voter-tab ${selected}" onclick="selectPollVotersOption(${opt.id})">${escapeHTML(opt.text)} (${voters.length})</div>`
     }
     tabsContainer.innerHTML = tabsHtml
 
@@ -299,8 +299,8 @@ function renderPollVotersContent() {
     let listHtml = ''
     for (const voterId of selectedVoters) {
         const user = global.users[voterId]
-        const name = user ? user.display : `#${voterId}`
-        const pfp = user?.pfp ? `background-image:url(/static/attachments/${user.pfp})` : ''
+        const name = user ? escapeHTML(user.display) : `#${voterId}`
+        const pfp = user?.pfp ? `background-image:url(${escapeHTML(attachmentUrl(user.pfp))})` : ''
         listHtml += `<div class="poll-voter-item inline">
             <div class="pfp red small" style="${pfp}"></div>
             <span>${name}</span>

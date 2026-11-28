@@ -194,6 +194,51 @@ test.describe('Drive — E2E', () => {
         expect(left.folders).toHaveLength(0);
     });
 
+    test('HTML/SVG files can be stored, but never run with the app origin', async ({ page, context }) => {
+        await loginUser(page, `e2e_drive_active_${Date.now()}`);
+        await waitForAppReady(page);
+        const serverId = await createServerViaUi(page);
+        const driveId = await createChannel(page, serverId, 'drive');
+
+        // Scripts that would reach the session (storage, API) if they ran same-origin.
+        const leak = `document.title='ran';fetch('/__pwned?'+localStorage.length)`;
+        const htmlId = await uploadText(page, driveId, 'page.html', `<h1>hello html</h1><script>${leak}</script>`);
+        const svgId = await uploadText(page, driveId, 'logo.svg',
+            `<svg xmlns="http://www.w3.org/2000/svg"><text y="20">hello svg</text><script>${leak}</script></svg>`);
+        const pdfId = await uploadText(page, driveId, 'doc.pdf', '%PDF-1.4');
+        const paths = Object.fromEntries((await json(page, `/list_drive?drive_id=${driveId}`)).files
+            .map(f => [f.id, f.filepath]));
+
+        // Opened from the app's link: served by the content site (another site), rendered
+        // (not refused, not downloaded) but sandboxed — no script runs.
+        const contentOrigin = await page.evaluate(async () => (await import('/config')).CONTENT_ORIGIN);
+        expect(contentOrigin).toBeTruthy();
+        const linkOf = (id) => page.evaluate((p) => window.attachmentUrl(p), paths[id]);
+        const viewer = await context.newPage();
+        const pwned = [];
+        viewer.on('request', r => { if (r.url().includes('/__pwned')) pwned.push(r.url()); });
+        for (const [id, text] of [[htmlId, 'hello html'], [svgId, 'hello svg']]) {
+            const res = await viewer.goto(await linkOf(id));
+            expect(new URL(viewer.url()).origin).toBe(contentOrigin);
+            expect(res.headers()['content-security-policy']).toMatch(/^sandbox;/);
+            expect(res.headers()['x-content-type-options']).toBe('nosniff');
+            await expect(viewer.getByText(text)).toBeVisible();
+            expect(await viewer.title()).not.toBe('ran');
+        }
+        expect(pwned).toEqual([]);
+
+        // PDFs are exempt (a sandboxed document can't render them; the drive frames them).
+        const pdf = await context.request.get(await linkOf(pdfId));
+        expect(pdf.status()).toBe(200);
+        expect(pdf.headers()['content-security-policy']).toMatch(/^frame-ancestors /);
+        // The download endpoint (on the app's origin) is sandboxed too.
+        const dl = await page.evaluate(async (id) => {
+            const r = await fetch(`/download_drive_file?file_id=${id}`, { method: 'POST', credentials: 'include' });
+            return { status: r.status, csp: r.headers.get('content-security-policy') };
+        }, htmlId);
+        expect(dl).toEqual({ status: 200, csp: "sandbox; default-src 'none'" });
+    });
+
     test('drive links in messages and notes, and the # autocomplete', async ({ browser }) => {
         const { owner, serverId, members, stamp, close } = await setupServer(browser, 'drivelinks', 1);
         const member = members[0].page;

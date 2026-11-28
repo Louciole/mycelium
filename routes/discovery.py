@@ -4,7 +4,7 @@ Endpoints take the live Mycelium instance as ``self``; shared helpers remain on
 the class (see server.py).
 """
 import json
-import random
+import secrets
 import datetime
 import requests
 
@@ -235,9 +235,9 @@ def create_invitation(self, server_id, channel_id=None, channel_type=None, pref=
     if res:
         return res["link"]
 
-    link = pref or ''.join(random.sample(B62, 8))
+    link = pref or ''.join(secrets.choice(B62) for _ in range(8))
     while self.db.getSomething("invitation", link, "link"):
-        link = (pref + ''.join(random.sample(B62, 3))) if pref else ''.join(random.sample(B62, 8))
+        link = (pref + ''.join(secrets.choice(B62) for _ in range(3))) if pref else ''.join(secrets.choice(B62) for _ in range(8))
     self.db.insertDict("invitation", {"link": link, "server": target["server"], "channel": target["channel"],
                                       "channel_type": target["type"],
                                       "expiration": datetime.datetime.now() + datetime.timedelta(days=7)})

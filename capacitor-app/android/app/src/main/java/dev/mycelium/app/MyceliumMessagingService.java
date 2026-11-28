@@ -33,6 +33,7 @@ public class MyceliumMessagingService extends FirebaseMessagingService {
     public static final String EXTRA_CONV_ID = "convId";
     public static final String EXTRA_SERVER_ID = "serverId";
     public static final String EXTRA_NOTIF_ID = "notifId";
+    public static final String EXTRA_ACCOUNT = "account";
     public static final String ACTION_REPLY = "dev.carbonlab.mycelium.app.ACTION_REPLY";
 
     private static final String TAG = "MyceliumFCM";
@@ -55,6 +56,13 @@ public class MyceliumMessagingService extends FirebaseMessagingService {
         // actively looking at).
         if (isAppInForeground()) {
             Log.d(TAG, "App in foreground, suppressing notification");
+            return;
+        }
+
+        // Another account of the device (the app switched since): not this one's to show
+        if (!ReplySender.isForActiveAccount(data.get("account"))) {
+            Log.d(TAG, "Push for account " + data.get("account") + " while the app is on "
+                    + ReplySender.activeAccount() + ", dropped");
             return;
         }
 

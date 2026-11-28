@@ -4,7 +4,7 @@
     </div>
     <div class="drive-details-preview">
         ${element.type === 'folder' ? '<img class="icon big" src="/static/icons/material/folder.svg" alt=""/>'
-        : element.image ? `<img src="/static/attachments/${escapeHTML(element.item.filepath)}" alt=""/>`
+        : element.image ? `<img src="${escapeHTML(attachmentUrl(element.item.filepath))}" alt=""/>`
         : driveKindBadge(element.item.filename, true)}
     </div>
     <dl>

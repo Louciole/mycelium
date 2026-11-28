@@ -1,7 +1,7 @@
 <div id="welcome-message">
-    ${Subscribe('global.users['+notMe(global.convs[global.state.activeConv].members)+'].pfp',()=>{return 'background-image:url(/static/attachments/'+global.users[notMe(global.convs[global.state.activeConv].members)]?.pfp+');'},"big pfp red",{"target":"style"})}
-    <h1>${global.users[notMe(global.convs[global.state.activeConv].members)].display}</h1>
-    <h2>${global.users[notMe(global.convs[global.state.activeConv].members)].username}</h2>
+    ${Subscribe('global.users['+notMe(global.convs[global.state.activeConv].members)+'].pfp',()=>{return 'background-image:url(' + attachmentUrl(global.users[notMe(global.convs[global.state.activeConv].members)]?.pfp)+');'},"big pfp red",{"target":"style"})}
+    <h1>${escapeHTML(global.users[notMe(global.convs[global.state.activeConv].members)].display)}</h1>
+    <h2>${escapeHTML(global.users[notMe(global.convs[global.state.activeConv].members)].username)}</h2>
     <p>${_t("Ceci est le début de l'historique de tes messages privés avec ")}<b>${getConvName(global.convs[global.state.activeConv])}</b></p>
     <div class="inline">
         <div class="pfp blue"></div>

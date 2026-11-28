@@ -1,0 +1,20 @@
+<div class="device-account-row" data-account="${Number(element.id)}">
+    ${element.active
+        // The active account follows its profile live (username / picture changed in the settings)
+        ? Subscribe('global.user.pfp', () => `background-image:url(${attachmentUrl(global.user?.pfp || '')})`, 'pfp device-account-pfp', {target: 'style'})
+        : `<div class="pfp device-account-pfp" style="background-image:url(${attachmentUrl(element.pfp || '')})"></div>`}
+    <div class="device-account-names">
+        ${element.active
+            ? Subscribe('global.user.username', () => escapeHTML(global.user?.username || ''), 'device-account-name')
+            : `<div class="device-account-name">${escapeHTML(element.username || '')}</div>`}
+        ${element.active ? `<p class="device-account-active">${_t('Compte actif')}</p>`
+        : !element.verified ? `<p>${_t('En attente de vérification')}</p>` : ''}
+    </div>
+    ${element.active ? '' : `<div class="btn device-account-switch" onclick="switchToAccount(${Number(element.id)})">${_t('Changer')}</div>`}
+    <div class="icon-wrapper device-account-more" onclick="toggleDeviceAccountMenu(${Number(element.id)}, event)">
+        <img class="icon" src="/static/icons/material/more.svg" alt="${_t('Plus d\'options')}"/>
+    </div>
+    ${global.state.deviceAccountMenu == element.id ? `<div class="device-account-menu">
+        <div class="item danger" onclick="logoutDeviceAccount(${Number(element.id)})">${_t('Se déconnecter')}</div>
+    </div>` : ''}
+</div>

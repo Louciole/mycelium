@@ -27,14 +27,58 @@ final class ReplySender {
     private ReplySender() {
     }
 
-    /** Send a chat message to a conversation, mirroring the JS quick-reply call. */
-    static void sendMessage(final String convId, final String content, final Callback callback) {
+    /**
+     * The account the app is logged into, from Vesta's non-HttpOnly `auth` cookie (its
+     * id), or null when unknown (no cookie, or an old session's "true").
+     */
+    static String activeAccount() {
+        String cookies;
+        try {
+            cookies = CookieManager.getInstance().getCookie(BASE);
+        } catch (RuntimeException e) {
+            // No WebView provider right now (being updated, or missing): unknown
+            Log.w(TAG, "Cookies unavailable", e);
+            return null;
+        }
+        if (cookies == null) {
+            return null;
+        }
+        for (String part : cookies.split(";")) {
+            String c = part.trim();
+            if (c.startsWith("auth=")) {
+                String value = c.substring(5);
+                return value.matches("[0-9]+") ? value : null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Is a push for `account` (its "account" data) for the account the app shows? A phone
+     * notifies its active account only: a notification of another account of the device
+     * (still in the tray after a switch, or sent before the new account registered its
+     * token) must neither show nor answer as the active one. Unknown either side: yes.
+     */
+    static boolean isForActiveAccount(String account) {
+        String active = activeAccount();
+        return account == null || active == null || account.equals(active);
+    }
+
+    /**
+     * Send a chat message to a conversation, mirroring the JS quick-reply call, as
+     * `account` (the notification's): refused when the app has switched to another one.
+     */
+    static void sendMessage(final String account, final String convId, final String content,
+            final Callback callback) {
         new Thread(() -> {
             boolean ok = false;
             HttpURLConnection conn = null;
             try {
                 String cookie = CookieManager.getInstance().getCookie(BASE);
-                if (cookie == null) {
+                if (!isForActiveAccount(account)) {
+                    Log.w(TAG, "Reply refused: the notification is for account " + account
+                            + ", the app is on " + activeAccount());
+                } else if (cookie == null) {
                     Log.w(TAG, "No session cookie for " + BASE + " — reply can't be authenticated");
                 } else {
                     // Matches main.mjs: send_message?conv={"id":<id>}&content=<text>&reply=

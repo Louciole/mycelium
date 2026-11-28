@@ -40,6 +40,7 @@ import weakref
 
 import psycopg
 from vesta import Server, HTTPError
+from vesta.http.response import Response
 
 from routes.note_compaction import compact, utf16_len
 from routes.workspaces import (_UUID_RE, _BLOCK_TYPE_RE, _clean_block_fields, _check_parent_block,
@@ -62,6 +63,7 @@ MAX_WS_CATCHUP = 2000      # operations a joining socket gets over the WS; furth
 DELIVERY_RETRY = 2         # seconds before a delivery that failed (database down) is tried again
 PRESENCE_FLUSH = 0.1       # seconds of carets gathered into one NOTIFY to the other processes
 NOTIFY_MAX = 7000          # bytes per NOTIFY payload (Postgres refuses more than 8000)
+Response.CODES.setdefault(409, "409 Conflict")   # vesta only lists 400/403/404/413/500
 _PROCESS = secrets.token_hex(8)   # this process, in its presence NOTIFYs (its own are relayed already)
 # Compaction (routes/note_compaction.py): only operations this old, whose answers every client
 # got long ago (a batch sent again after that finds some of its operations merged away)
@@ -353,16 +355,22 @@ def note_sync(self, channel, after=0):
 
 
 @Server.expose
-def note_push(self, channel, client, ops):
-    """Store a batch of one client's operations (JSON body {channel, client, ops}). A batch
+def note_push(self, channel, client, ops, account=None):
+    """Store a batch of one client's operations (JSON body {channel, client, ops, account}). A batch
     sent again (lost answer, reconnection, offline queue) is harmless: what is already
     stored is skipped.
 
     Each operation is checked on its own: one the note can't take (invalid, a clock out of
     order, a reference to something never stored or to a refused operation of this batch)
     is refused and the others are stored. Answer: {seq, rejected: [clocks of the refused]},
-    so the client drops only those."""
+    so the client drops only those.
+
+    ``account``: the account the operations were made as. The device may have switched to
+    another one since (static/accounts.mjs: the cookies are then the other account's): a 409,
+    nothing stored or bound, they wait in the browser for their account."""
     uid = self.getUser()
+    if account is not None and str(account) != str(uid):
+        raise HTTPError(self.response, 409, "another account")
     chan = require_note_edit(self, uid, channel)
     channel = int(chan["id"])
     if (not _is_int(client, 1, MAX_CLIENT_ID) or not isinstance(ops, list) or len(ops) > MAX_BATCH

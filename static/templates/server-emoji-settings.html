@@ -22,8 +22,8 @@ return `<p style="color: var(--text2); margin-top: 1rem">${_t("No custom emojis 
 return emojis.map(e => `
 <div class="inline space-between" style="padding: 0.6rem 0; border-bottom: 1px solid var(--bg4); align-items: center">
     <div class="inline" style="gap: 0.8rem; align-items: center">
-        <img src="/static/attachments/${e.file}" style="width: 2.5rem; height: 2.5rem; object-fit: cover; border-radius: 6px">
-        <span style="font-family: monospace">:${e.name}:</span>
+        <img src="${escapeHTML(attachmentUrl(e.file))}" style="width: 2.5rem; height: 2.5rem; object-fit: cover; border-radius: 6px">
+        <span style="font-family: monospace">:${escapeHTML(e.name)}:</span>
     </div>
     <div class="btn red" onclick="deleteServerEmoji(${e.id})">${_t("Delete")}</div>
 </div>

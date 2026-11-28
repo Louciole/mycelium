@@ -1,5 +1,5 @@
 <h2>${_t('Nom du rôle')} <span class="required">*</span></h2>
-<input type="text" id="roleName" maxlength="24" placeholder="${_t('Nom du rôle')}" value="${escapeHTML(global.state.currentRole.name)}" oninput="updatePreview('formRole', event, 'global.state.currentRole.name')" ${canManageRole(global.state.currentRole) ? '' : 'disabled'}>
+<input type="text" id="roleName" maxlength="24" placeholder="${_t('Nom du rôle')}" value="${escapeHTML(global.state.currentRole.name)}" oninput="updatePreview('formRole', event, 'global.state.currentRole.name')" onkeydown="saveOnEnter(event, 'formRole')" ${canManageRole(global.state.currentRole) ? '' : 'disabled'}>
 <hr>
 <h2>${_t('Couleur du rôle')} <span class="required">*</span></h2>
 <p>${_t("Les membres utilisent la couleur du rôle le plus élevé qu'ils ont dans la liste des rôles.")}</p>
@@ -20,7 +20,7 @@
 <hr>
 <h2>${_t('Aperçu')}</h2>
 <div class="role-preview" id="role-preview">
-    <div class="pfp" style="background-image:url(/static/attachments/${escapeHTML(global.user.pfp)})"></div>
+    <div class="pfp" style="background-image:url(${escapeHTML(attachmentUrl(global.user.pfp))})"></div>
     <div>
         <div class="role-preview-name" style="color:${escapeHTML(global.state.currentRole.color)}">${escapeHTML(global.user.display || global.user.username)}</div>
         <p>${_t("Le mycélium relie tous les arbres de la forêt.")}</p>

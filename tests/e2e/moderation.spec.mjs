@@ -44,7 +44,16 @@ const MOD_ACTION = {
     kick: '.mod-action[onclick="modKick()"]',
     ban: '.mod-action[onclick="modBan()"]',
     timeout: '.mod-action[onclick="modTimeout()"]',
+    report: '.mod-action[onclick="reportUser()"]',
 };
+
+/** The report_content request that `trigger()` sends: {status, body}. */
+async function reportRequest(page, trigger) {
+    const response = page.waitForResponse((r) => r.url().includes('/report_content?'));
+    await trigger();
+    const r = await response;
+    return { status: r.status(), body: await r.json(), url: r.url() };
+}
 const BANS_TAB = '#server-params .item[onclick*="openModerationSettings"]';
 
 // Open a specific member's profile card (the member-list surface) and return the
@@ -208,7 +217,7 @@ test.describe('Server moderation', () => {
         await memberCtx.close();
     });
 
-    test('report action on a message is available and submits', async ({ browser }) => {
+    test('a message and a member are reported from their own buttons', async ({ browser }) => {
         const ownerCtx = await browser.newContext();
         const reporterCtx = await browser.newContext();
         const owner = await ownerCtx.newPage();
@@ -216,10 +225,11 @@ test.describe('Server moderation', () => {
 
         await loginUser(owner, `mod_owner_rep_${Date.now()}`);
         await waitForAppReady(owner);
+        const ownerId = await currentUserId(owner);
         const serverId = await makeCommunityServer(owner);
         await openServerReady(owner, serverId);
         const chan = await channelId(owner);
-        // Owner posts a message via API.
+        // Setup: the owner posts the message to report.
         const sent = await api(owner,
             `send_message?conv=${encodeURIComponent(JSON.stringify({ id: chan }))}&content=reportme&reply=`);
         const msgId = JSON.parse(sent.text).message.id;
@@ -227,15 +237,31 @@ test.describe('Server moderation', () => {
         await loginUser(reporter, `mod_reporter_${Date.now()}`);
         await waitForAppReady(reporter);
         await api(reporter, `join_community_server?server_id=${serverId}`);
+        await reloadAndWaitForApp(reporter);
+        await openServerReady(reporter, serverId);
 
-        // The report endpoint is reachable for a normal user (UI wires this button).
-        const rep = await reporter.evaluate(async ({ msgId }) => {
-            const r = await fetch(`report_content?target_message=${msgId}&reason=spam`,
-                { method: 'POST', credentials: 'include' });
-            return { status: r.status, text: await r.text() };
-        }, { msgId });
-        expect(rep.status).toBe(200);
-        expect(JSON.parse(rep.text).ok).toBe(true);
+        // The message: its flag button (message.html), a reason, then "report sent"
+        const message = reporter.locator(`#message-${msgId}`);
+        await expect(message).toBeVisible({ timeout: 10000 });
+        await message.hover();
+        await message.locator(`.icon-wrapper[onclick="reportMessage(${msgId})"]`).click({ force: true });
+        const onMessage = await reportRequest(reporter, async () => {
+            expect((await acceptDialog(reporter, 'spam')).kind).toBe('prompt');
+        });
+        expect(onMessage.status).toBe(200);
+        expect(onMessage.body.ok).toBe(true);
+        expect(onMessage.url).toContain(`target_message=${msgId}`);
+        expect((await acceptDialog(reporter)).kind).toBe('alert');
+
+        // The member: the report button of their profile card (mod-actions.html)
+        const card = await openMemberCard(reporter, ownerId);
+        await card.locator(MOD_ACTION.report).click();
+        const onMember = await reportRequest(reporter, async () => {
+            expect((await acceptDialog(reporter, 'harassment')).kind).toBe('prompt');
+        });
+        expect(onMember.status).toBe(200);
+        expect(onMember.url).toContain(`target_account=${ownerId}`);
+        expect((await acceptDialog(reporter)).kind).toBe('alert');
 
         await ownerCtx.close();
         await reporterCtx.close();

@@ -5,6 +5,11 @@ import json
 import os
 import datetime
 import time
+import base64
+import hashlib
+import mimetypes
+import re
+from urllib.parse import quote
 
 # Firebase imports for FCM push notifications
 import firebase_admin
@@ -87,6 +92,10 @@ class Mycelium(ForumMixin, Server):
             data_payload = {k: str(v) for k, v in data.get("data", {}).items()}
             data_payload["title"] = title
             data_payload["body"] = body
+            # The account it's for: a phone shows only its active account's pushes
+            # (several accounts on one device, Vesta's switchAccount). One still in
+            # the tray after a switch must neither open nor answer as the new account.
+            data_payload["account"] = str(uid)
 
             # iOS: show a visible alert. For DMs, attach the "MESSAGE_ACTION"
             # category so the OS renders the inline reply field — that category
@@ -144,6 +153,19 @@ class Mycelium(ForumMixin, Server):
         return self.file(PATH + "/static/home/legal.html")
 
     @Server.expose
+    def config(self):
+        """Replaces Vesta's /config (same WEBSOCKETS export) to also give the client
+        the content site's origin (static/attachment-url.mjs). The client imports it
+        as a namespace: a /config cached by the service worker from before this
+        export still loads."""
+        ws_url = self.config.get("NOTIFICATION", "DEBUG_URL" if self.config.getboolean("server", "DEBUG") else "URL")
+        self.response.type = "application/javascript"
+        self.response.headers = [('Content-Type', 'application/javascript')]
+        return (f"const WEBSOCKETS = {json.dumps(ws_url)};\n"
+                f"const CONTENT_ORIGIN = {json.dumps(self.content_origin())};\n"
+                "export {WEBSOCKETS, CONTENT_ORIGIN}")
+
+    @Server.expose
     def sw(self):
         # Service worker served at root so its scope covers '/channels' (the app
         # entry), not just '/static'. no-cache so version bumps propagate fast.
@@ -188,10 +210,16 @@ class Mycelium(ForumMixin, Server):
 
     def newConv(self, name, members, private=True):
         account_id = self.getUser()
+        # Fail-closed: you can't start a conversation with — or be pulled into one with —
+        # someone in a block relationship with you. Defence in depth behind the entry
+        # points (create_conv, send_message) which also gate DM privacy.
+        for m in members:
+            if int(m) != int(account_id) and self.is_blocked(account_id, m):
+                raise HTTPError(self.response, 403, "this user doesn't accept direct messages")
         conv_id = self.db.insertDict('conversation', {'name': name, 'private':private}, getId=True)
-        self.db.insertDict('accessconversation', {'account': account_id, 'conversation': conv_id})
-        for i in range(0, len(members)):  # this could be batched !
-            self.db.insertDict('accessconversation', {'account': members[i], 'conversation': conv_id})
+        # The creator is always a member; callers may or may not list them in `members`.
+        for account in {int(account_id), *(int(m) for m in members)}:  # this could be batched !
+            self.db.insertDict('accessconversation', {'account': account, 'conversation': conv_id})
         return conv_id
 
     def clean(self):
@@ -569,6 +597,63 @@ class Mycelium(ForumMixin, Server):
                 "target_type": "user"
             }))
 
+    # --------------------------------USER CONTENT--------------------------------
+    # Uploads are served from a separate, cookieless site ([CONTENT] ORIGIN, e.g.
+    # https://mycelium.kip.yt), never from the app's origin: an uploaded HTML/SVG
+    # opened there can't reach the session. Public files (avatars, banners, server
+    # icons, emojis) sit at the root and are linked directly; private ones are the
+    # files in a folder (routes/attachments.py, PRIVATE_FOLDERS: one per drive /
+    # notes channel / message place), only through /attachment, which checks
+    # access and redirects to a URL signed for nginx's secure_link.
+
+    def content_origin(self):
+        """The content site's origin, or "" when not configured: then uploads are
+        served from /static/attachments/ on the app's origin, as before."""
+        return self.config.get("CONTENT", "ORIGIN", fallback="").strip().rstrip("/")
+
+    def content_url(self, path, signed=False):
+        """URL of an upload (a saveFile path). `signed`: valid CONTENT_TTL to 2×CONTENT_TTL
+        seconds; the expiry is rounded so one file keeps the same URL for a while (the
+        browser cache keeps working). Signature = nginx secure_link_md5
+        "$secure_link_expires$uri $secret", base64url without padding."""
+        origin = self.content_origin()
+        if not origin:
+            return "/static/attachments/" + quote(path)
+        url = f"{origin}/{quote(path)}"
+        if signed:
+            ttl = self.content_ttl()
+            expires = (int(time.time()) // ttl + 2) * ttl
+            raw = f"{expires}/{path} {self.config.get('CONTENT', 'SECRET')}"
+            sig = base64.urlsafe_b64encode(hashlib.md5(raw.encode()).digest()).decode().rstrip("=")
+            url += f"?e={expires}&s={sig}"
+        return url
+
+    def content_ttl(self):
+        return self.config.getint("CONTENT", "TTL", fallback=3600)
+
+    def send_download(self, rel_path, filename):
+        """An upload's bytes as a download named `filename`, from the app's origin (so
+        <a download> and the mobile blob download work). Callers check access first."""
+        disk_path = os.path.join(self.path, "static", "attachments", rel_path)
+        if not os.path.isfile(disk_path):
+            raise HTTPError(self.response, 404, "File not found on disk")
+        mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        with open(disk_path, 'rb') as fh:
+            content = fh.read()
+        # ASCII fallback + RFC 5987 UTF-8 name: quotes, newlines or accents in a
+        # filename must not break (or inject into) the header.
+        fallback = re.sub(r'[^A-Za-z0-9._ -]', '_', filename) or "download"
+        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+        self.response.headers.append(('Content-Type', mime_type))
+        # attachment: downloaded, never rendered here. X-Content-Type-Options: nosniff
+        # is applied globally by vesta (http/response.py), so the bytes aren't sniffed
+        # into an active type either; the sandbox CSP is the backstop if a browser
+        # renders it anyway (an opaque origin, no scripts).
+        self.response.headers.append(('Content-Disposition', disposition))
+        self.response.headers.append(('Content-Security-Policy', "sandbox; default-src 'none'"))
+        self.response.headers.append(('Content-Length', str(len(content))))
+        return content
+
     def _isFilepathOrphaned(self, filepath, exclude_message_id=None, exclude_drive_file_id=None):
         """
         Return True if no other message attachment or drive_file still references this filepath.
@@ -623,6 +708,109 @@ class Mycelium(ForumMixin, Server):
         if not access:
             raise HTTPError(self.response, 403, "forbidden")
         return access[0]
+
+    # ---------------------- social: blocks, friends, privacy ----------------
+    # Shared, fail-closed helpers used by routes/users.py, conversations.py,
+    # messaging.py and newConv to enforce the contact-privacy model.
+
+    def is_blocked(self, a, b):
+        """True if a blocked b OR b blocked a. Blocks are treated as mutual for
+        DMs and friend requests (Discord semantics): once either side blocks, neither
+        can DM nor friend-request the other until unblock."""
+        a, b = int(a), int(b)
+        if self.db.getFilters("blockship", ["blocker", "=", a, "and", "blocked", "=", b]):
+            return True
+        if self.db.getFilters("blockship", ["blocker", "=", b, "and", "blocked", "=", a]):
+            return True
+        return False
+
+    def blockers_of(self, uid):
+        """Accounts that blocked uid: they get no notification, unread marker or push
+        for uid's messages and calls (their client hides the messages too)."""
+        return {r["blocker"] for r in self.db.getFilters("blockship", ["blocked", "=", int(uid)]) or []}
+
+    def dm_peer(self, conv_id, uid):
+        """The other member of a 2-person conversation (a DM), else None (a group)."""
+        others = [m["account"] for m in self.db.getAll("accessconversation", int(conv_id), "conversation") or []
+                  if m["account"] != uid]
+        return others[0] if len(others) == 1 else None
+
+    def are_friends(self, a, b):
+        """True if a and b have an accepted friendship (either direction)."""
+        a, b = int(a), int(b)
+        if self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinprincipal", "=", a, "and", "kopinsecondaire", "=", b]):
+            return True
+        if self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinprincipal", "=", b, "and", "kopinsecondaire", "=", a]):
+            return True
+        return False
+
+    def friend_ids(self, uid):
+        """Set of account ids with an accepted friendship with uid."""
+        uid = int(uid)
+        ids = set()
+        for r in self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinprincipal", "=", uid]) or []:
+            ids.add(r["kopinsecondaire"])
+        for r in self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinsecondaire", "=", uid]) or []:
+            ids.add(r["kopinprincipal"])
+        return ids
+
+    def friends_of_friends(self, a, b):
+        """True if a and b share at least one accepted mutual friend."""
+        return bool(self.friend_ids(a) & self.friend_ids(b))
+
+    def shares_server(self, a, b):
+        """True if a and b are both members of at least one common server."""
+        a_servers = {r["server"] for r in self.db.getAll("accessserver", int(a), "account") or []}
+        if not a_servers:
+            return False
+        b_servers = {r["server"] for r in self.db.getAll("accessserver", int(b), "account") or []}
+        return bool(a_servers & b_servers)
+
+    def privacy_settings(self, uid):
+        """A user's contact-privacy flags, defaulting to today's permissive behaviour
+        when a column is NULL (older rows)."""
+        acc = self.db.getSomething("mycelium_account", int(uid)) or {}
+        def flag(name, default):
+            v = acc.get(name)
+            return default if v is None else bool(v)
+        return {
+            "dm_from_server_members": flag("dm_from_server_members", True),
+            "dm_message_requests": flag("dm_message_requests", False),
+            "friend_req_everyone": flag("friend_req_everyone", True),
+            "friend_req_fof": flag("friend_req_fof", True),
+            "friend_req_server": flag("friend_req_server", True),
+            "friend_req_show_messages": flag("friend_req_show_messages", True),
+        }
+
+    def can_friend_request(self, requester, target):
+        """Whether `requester` may send `target` a friend request, reading the TARGET's
+        privacy (fail-closed). Blocks are checked separately by the caller."""
+        requester, target = int(requester), int(target)
+        if self.are_friends(requester, target):
+            return False  # already friends — add_friend rejects that on its own
+        p = self.privacy_settings(target)
+        if p["friend_req_everyone"]:
+            return True
+        if p["friend_req_fof"] and self.friends_of_friends(requester, target):
+            return True
+        # Server-members requests only count when the target also accepts their DMs
+        # (mirrors Discord's coupling shown on the settings screen).
+        if p["friend_req_server"] and p["dm_from_server_members"] and self.shares_server(requester, target):
+            return True
+        return False
+
+    def dm_permission(self, initiator, target):
+        """How a DM from `initiator` to `target` is treated, reading the TARGET's privacy:
+        "ok" (deliver) or "deny". Friends and self always pass.
+        dm_message_requests isn't read yet: until the request inbox exists, holding a DM
+        would lose it (its toggle is hidden in privacy-settings.html meanwhile)."""
+        initiator, target = int(initiator), int(target)
+        if initiator == target or self.are_friends(initiator, target):
+            return "ok"
+        p = self.privacy_settings(target)
+        if not p["dm_from_server_members"]:
+            return "deny"
+        return "ok"
 
     def require_server_perm(self, uid, server_id, action):
         """Require that uid has the `action` permission on server_id (owner always passes)."""
@@ -748,6 +936,32 @@ class Mycelium(ForumMixin, Server):
             self.db.deleteSomething("active_client", client["id"])
             self.db.deleteSomething("subscription", client["id"], selector="client")
 
+    def notifyOwnDevices(self, uid, notif, client_id):
+        """Echo a notif about uid's own action (message sent, edit, reaction, vote…) to
+        uid's other tabs/devices, which the place broadcasts skip. The tab that made the
+        request applied the change itself, and some handlers aren't idempotent (a poll
+        option is appended, a sent message is still under its tmp_ id): it passes its
+        socket's client_id (global.state.clientID) and is left out. Without the param
+        (API clients, a tab from before this): no echo, it can't be told apart. An empty
+        or unknown one (a tab whose socket is down, a notification quick reply): every
+        socket of uid's gets it. Same check as routes/workspaces.py _announce_sheet."""
+        if client_id is None:
+            return None
+        client_id = str(client_id)
+        origin = None
+        if client_id.isascii() and client_id.isdigit() and len(client_id) < 19:
+            client = self.db.getSomething("active_client", int(client_id))
+            if client and client["userid"] == uid:
+                origin = self.pool.get(client["id"])
+        loop = getattr(self, "ws_loop", None)
+        if loop is None:
+            return None
+        # vesta's sendNotification without the socket it can leave out
+        text = json.dumps({"type": "notif", "content": notif}, default=str)
+        future = asyncio.run_coroutine_threadsafe(self._sendNotificationText(uid, text, origin), loop)
+        future.add_done_callback(self._logNotificationError)
+        return future
+
     def deleteMessageWithCleanup(self, message):
         """Delete a message row, removing its now-orphaned attachment files and
         refunding their size to the server/user quota. Callers handle authz + WS."""
@@ -796,7 +1010,7 @@ class Mycelium(ForumMixin, Server):
         """Role rows held by uid on serverId, highest first (lowest position)."""
         serverRoles = {role["id"]: role for role in self.db.getAll("role", serverId, "server")}
         attributions = self.db.getFilters("role_attribution", ["account", "=", uid, "and", "server", "=", serverId])
-        # .get: an attribution can outlive its role on a DB without the FK (db/migrate_roles.sql)
+        # .get: an attribution can outlive its role on a DB created before the FK (db/schema.sql)
         roles = [serverRoles[a["role"]] for a in attributions if a["role"] in serverRoles]
         return sorted(roles, key=lambda r: (r["position"], r["id"]))
 
@@ -855,7 +1069,7 @@ class Mycelium(ForumMixin, Server):
         wanted = set(uids)
         server_roles = {role["id"]: role for role in self.db.getAll("role", serverId, "server") or []}
         held = {}
-        # .get: an attribution can outlive its role on a DB without the FK (db/migrate_roles.sql)
+        # .get: an attribution can outlive its role on a DB created before the FK (db/schema.sql)
         for a in self.db.getAll("role_attribution", serverId, "server") or []:
             if a["account"] in wanted and a["role"] in server_roles:
                 held.setdefault(a["account"], []).append(server_roles[a["role"]])
@@ -1071,6 +1285,7 @@ import routes.conv_blocks    # noqa: E402,F401
 import routes.calls          # noqa: E402,F401
 import routes.workspaces     # noqa: E402,F401
 import routes.drive          # noqa: E402,F401
+import routes.attachments    # noqa: E402,F401
 import routes.search         # noqa: E402,F401
 import routes.moderation     # noqa: E402,F401
 import routes.roles          # noqa: E402,F401

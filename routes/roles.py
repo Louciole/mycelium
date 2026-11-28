@@ -123,7 +123,7 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
     _require_outranks(self, uid, server_id, role)
 
     if action == "delete":
-        # role_attribution and channel_permission rows cascade (db/migrate_roles.sql)
+        # role_attribution and channel_permission rows cascade (db/schema.sql)
         for row in self.db.getFilters("role_attribution", ["role", "=", role["id"]]) or []:
             self.db.deleteSomething("role_attribution", row["id"])
         self.db.deleteSomething("role", role["id"])

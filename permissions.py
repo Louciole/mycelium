@@ -24,7 +24,7 @@ SERVER_PERMISSIONS = {
 }
 
 # New servers give @everyone view-channels + send-messages: column default of
-# server.default_permissions (db/migrate_roles.sql), backfilled on existing servers.
+# server.default_permissions (db/schema.sql), backfilled on existing servers.
 
 # Instance-wide rights, only grantable to roles of an op server (op_servs) — never
 # to @everyone, never implied by server-admin: they make the holder a Mycelium admin.

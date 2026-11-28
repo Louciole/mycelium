@@ -1,0 +1,11 @@
+<div class="device-account-item ${element.active ? 'active' : ''}" data-account="${Number(element.id)}"
+     onclick="${element.active ? '' : `switchToAccount(${Number(element.id)})`}">
+    ${element.active
+        // The active account follows its profile live (username / picture changed in the settings)
+        ? Subscribe('global.user.pfp', () => `background-image:url(${attachmentUrl(global.user?.pfp || '')})`, 'pfp device-account-pfp', {target: 'style'})
+        : `<div class="pfp device-account-pfp" style="background-image:url(${attachmentUrl(element.pfp || '')})"></div>`}
+    ${element.active
+        ? Subscribe('global.user.username', () => escapeHTML(global.user?.username || ''), 'device-account-name')
+        : `<div class="device-account-name">${escapeHTML(element.username || '')}</div>`}
+    ${element.active ? `<span class="device-account-check"><img class="icon" src="/static/icons/material/check.svg" alt="${_t('Compte actif')}"/></span>` : ''}
+</div>

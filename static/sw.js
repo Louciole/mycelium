@@ -5,7 +5,7 @@
 //     on install;
 //   • every other GET under /static (templates, lazily-imported modules, icons,
 //     fonts, sounds) is cached on first fetch — "what has been loaded stays
-//     available offline";
+//     available offline" — and so are uploaded images (uploadedImage);
 //   • navigations fall back to the cached shell when the network is gone.
 //
 // App DATA (servers, convs, messages, …) is NOT cached here — it lives in the
@@ -16,7 +16,7 @@
 // Changing these bytes makes the browser/WebView re-install the worker and drop
 // older caches — that is the self-updating "patch" loop.
 
-const VERSION = 'v3';
+const VERSION = 'v5';
 const SHELL = `mycelium-shell-${VERSION}`;
 
 // Minimal: only what the app needs to boot. Everything else is runtime-cached.
@@ -79,6 +79,13 @@ self.addEventListener('fetch', (event) => {
             url.pathname === '/config' ||
             url.pathname === '/capacitor.js');
 
+    // Uploaded images (avatars, emojis, attachments…): on the content site, or through
+    // /attachment for private ones (it redirects there). Cached like assets.
+    if (req.destination === 'image' && (url.origin !== self.location.origin || url.pathname === '/attachment')) {
+        event.respondWith(uploadedImage(event, req, url));
+        return;
+    }
+
     if (isAsset) {
 event.respondWith(
             caches.open(SHELL).then((cache) =>
@@ -95,3 +102,42 @@ event.respondWith(
     }
     // Anything else (the /get_* data API, cross-origin) → straight to network.
 });
+
+// The content site's origin, from /config (the cached one first: offline too).
+let contentOrigin;
+function getContentOrigin() {
+    contentOrigin ??= caches.match('/config')
+        .then((hit) => hit || fetch('/config'))
+        .then((res) => res.text())
+        .then((js) => (js.match(/CONTENT_ORIGIN = "([^"]*)"/) || [])[1] || null)
+        .catch(() => { contentOrigin = undefined; return null; });   // retried next time
+    return contentOrigin;
+}
+
+// Uploads live on another site than the app (see static/attachment-url.mjs), so the
+// same-origin asset rule above doesn't cover them — yet what was seen must stay
+// available offline. Fetched in CORS mode (the content site allows it): an opaque
+// copy couldn't be checked, and would weigh megabytes in the storage quota. Private
+// ones are cached under their /attachment URL, whose signed target changes.
+async function uploadedImage(event, req, url) {
+    const sameOrigin = url.origin === self.location.origin;
+    if (!sameOrigin && url.origin !== await getContentOrigin()) return fetch(req);   // another site's image
+    const cache = await caches.open(SHELL);
+    const hit = await cache.match(req.url);
+    const network = fetch(req.url, { mode: 'cors', credentials: sameOrigin ? 'same-origin' : 'omit' })
+        .then((res) => {
+            // Only an image is kept. Anything else — /attachment refusing (access revoked:
+            // 403) or sending to the login page (logged out), a deleted file — drops the
+            // copy, so it isn't shown again.
+            if (res.ok && (res.headers.get('content-type') || '').startsWith('image/')) cache.put(req.url, res.clone());
+            else if (res.status !== 0 && res.status < 500) cache.delete(req.url);
+            return res;
+        })
+        // Offline: the cached copy. A content site without CORS: as the page asked.
+        .catch(() => hit || fetch(req));
+    if (hit) {
+        event.waitUntil(network.catch(() => {}));   // refresh in the background
+        return hit;
+    }
+    return network;
+}

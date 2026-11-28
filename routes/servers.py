@@ -109,7 +109,7 @@ def get_serv_content(self, server_id):
     self.require_member(uid, server_id)
     content = {}
     # Sidebar order (place), then creation order for ties (data from before
-    # db/migrate_channel_order.sql): rows come back unordered from the DB.
+    # the place column): rows come back unordered from the DB.
     by_place = lambda table: sorted(self.db.getAll(table, server_id, "server") or [], key=lambda r: (r["place"], r["id"]))
     content["channels"] = by_place("textual_channel")
     content["vocals"] = by_place("vocal_channel")

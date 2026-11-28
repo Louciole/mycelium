@@ -2,7 +2,7 @@
 // channels without a category) and each category (its channels, every type together).
 // New items go to the end of their list, a drag writes the place of the dragged item only
 // (one request) and the server opens the first text channel shown.
-// (routes/servers.py, static/drag.mjs, crud.mjs orderServDirs, db/migrate_channel_order.sql)
+// (routes/servers.py, static/drag.mjs, crud.mjs orderServDirs, the place columns of db/schema.sql)
 import { test, expect } from '@playwright/test';
 import { api, json, status, setupServer, createChannel } from './helpers/permissionHelpers.mjs';
 import { openServerFromSidebarById } from './helpers/serverHelpers.mjs';

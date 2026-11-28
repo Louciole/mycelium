@@ -153,7 +153,7 @@ function renderServers() {
 // Card helpers, used by templates/discover-server-card.html.
 const BANNER_COLORS = ['var(--accent)', 'var(--accent2)', 'var(--accent3)', 'var(--green)', 'var(--purple)', 'var(--text2bis)'];
 window.discoverBannerStyle = (server) => server.pfp
-    ? `background-image:url('/static/attachments/${encodeURIComponent(server.pfp)}')`
+    ? `background-image:url('${attachmentUrl(server.pfp)}')`
     : `background:${BANNER_COLORS[Number(server.id) % BANNER_COLORS.length]}`;
 window.discoverMemberCount = (n) => `${n || 0} ${(n || 0) <= 1 ? _t('membre') : _t('membres')}`;
 window.discoverParseList = parseList;

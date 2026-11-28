@@ -6,7 +6,7 @@
      ${element.local ? '' : `oncontextmenu="openVoiceUserMenu(event, ${parseInt(element.userId, 10)})"`}>
     <div class="participant-avatar" id="avatar-${element.local ? 'local' : element.userId}">
         ${voiceUser(element.userId).pfp
-            ? `<img src="/static/attachments/${escapeHTML(voiceUser(element.userId).pfp)}" alt="" onerror="this.remove()">`
+            ? `<img src="${escapeHTML(attachmentUrl(voiceUser(element.userId).pfp))}" alt="" onerror="this.remove()">`
             : `<span class="vocal-avatar-initial">${escapeHTML(voiceInitial(element.userId))}</span>`}
     </div>
     <video id="${element.local ? 'local-video' : 'remote-video-' + element.userId}" autoplay playsinline muted></video>

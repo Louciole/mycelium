@@ -9,7 +9,13 @@ create table if not exists mycelium_account(
     pfp text,
     banner text,
     current_room integer,
-    storage_usage bigint DEFAULT 0
+    storage_usage bigint DEFAULT 0,
+    dm_from_server_members boolean DEFAULT true,  -- allow DMs from non-friend server members
+    dm_message_requests boolean DEFAULT false,    -- route unknown senders to a message request (inbox UI: follow-up)
+    friend_req_everyone boolean DEFAULT true,     -- accept friend requests from anyone
+    friend_req_fof boolean DEFAULT true,          -- accept from friends of friends
+    friend_req_server boolean DEFAULT true,       -- accept from shared-server members
+    friend_req_show_messages boolean DEFAULT true -- show custom messages on friend requests
 );
 
 create table if not exists status(
@@ -129,7 +135,8 @@ create index if not exists idx_forum_post_id on forum_post(id);
 create table if not exists accessConversation (
     id bigserial NOT NULL PRIMARY KEY,
     account integer NOT NULL,
-    conversation integer NOT NULL
+    conversation integer NOT NULL,
+    UNIQUE(conversation, account)
 );
 
 create table if not exists message (
@@ -649,7 +656,7 @@ create index if not exists idx_drive_folder_name_trgm
 -- get_frecency aggregates the caller's own recent messages by place.
 create index if not exists idx_message_sender_time on message (sender, timestamp);
 
--- Moderation (docs/moderation.md, routes/moderation.py). Mirrored in db/migrate_moderation.sql.
+-- Moderation (docs/moderation.md, routes/moderation.py).
 -- Server-level: bans, timeouts (expires_at NULL = indefinite) and the per-server log.
 create table if not exists server_ban (
     id bigserial NOT NULL PRIMARY KEY,

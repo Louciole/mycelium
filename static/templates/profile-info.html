@@ -1,12 +1,12 @@
 <div id="profileInfo" class="flying-menu">
-  <div class="banner">${Subscribe('global.state.profileInfo.banner',()=>{return global.state.profileInfo?.banner ? 'background-image:url(/static/attachments/'+global.state.profileInfo.banner+');' : '';},"banner",{"target":"style"})}</div>
-  ${Subscribe('global.state.profileInfo',()=>{return 'background-image:url(/static/attachments/'+global.state.profileInfo?.pfp+');'},"profil-picture",{"target":"style"})}
+  <div class="banner">${Subscribe('global.state.profileInfo.banner',()=>{return global.state.profileInfo?.banner ? 'background-image:url(' + attachmentUrl(global.state.profileInfo.banner)+');' : '';},"banner",{"target":"style"})}</div>
+  ${Subscribe('global.state.profileInfo',()=>{return 'background-image:url(' + attachmentUrl(global.state.profileInfo?.pfp)+');'},"profil-picture",{"target":"style"})}
   <div class="profil-wrapper">
     <div class="profil-badges">${Subscribe('global.state.profileInfo.faction',()=>{return getFactionBadgeHtml(global.state.profileInfo?.faction)})}</div>
     <div class="profil-infos">
-      ${Subscribe('global.state.profileInfo.display',()=>{return(global.state.profileInfo?.display)},"name")}
-      ${Subscribe('global.state.profileInfo.username',()=>{return(global.state.profileInfo?.username)},"username")}
-      ${Subscribe('global.state.profileInfo.pronouns',()=>{return(global.state.profileInfo?.pronouns)},"pronouns")}
+      ${Subscribe('global.state.profileInfo.display',()=>{return escapeHTML(global.state.profileInfo?.display)},"name")}
+      ${Subscribe('global.state.profileInfo.username',()=>{return escapeHTML(global.state.profileInfo?.username)},"username")}
+      ${Subscribe('global.state.profileInfo.pronouns',()=>{return escapeHTML(global.state.profileInfo?.pronouns)},"pronouns")}
       <hr>
       <p>${Subscribe('global.state.profileInfo.description',()=>{return(global.state.profileInfo?.description ? "<h3>".concat(_t("ABOUT ME"),"</h3>",MDToHTML(global.state.profileInfo?.description)) : "")},"mdBlock")}</p>
       <div class="userRoles">

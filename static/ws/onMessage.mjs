@@ -2,7 +2,7 @@ import global from "../framework/global.mjs";
 import {xhr} from "../framework/templating.mjs";
 import {displayNotif, postWS} from "../main.mjs";
 import {setElement, pushElement, deleteElement, addElement} from "../framework/vesta.mjs";
-import {handleMessageGroup, bumpConvActivity} from "../crud.mjs";
+import {handleMessageGroup, bumpConvActivity, isBlockedUser} from "../crud.mjs";
 import { notifyMessage, setBadge, callStarted, callEnded, isNative } from "../capacitor-bridge.mjs";
 import {isPlaceSilenced} from "../notif-overrides.mjs";
 
@@ -67,12 +67,19 @@ export async function onMessage(event) {
         case "notif":
             switch (message.content.type){
                 case "message":
+                    // Blocked sender: not stored, no notification nor unread (the server
+                    // already skips them; this covers a block made since the page loaded)
+                    if (isBlockedUser(message.content.content.sender)) break
                     const currentDate = new Date()
                     const timestamp = currentDate.getTime()
                     message.content.content["timestamp"] = timestamp
                     bumpConvActivity(message.content.content.place, timestamp)
                     const content = message.content.content
                     const isChannel = content.server !== undefined && content.server !== null
+                    // Sent from another of our tabs/devices (Mycelium.notifyOwnDevices)
+                    const own = content.sender === global.user?.id
+                    // Already here: our own send whose socket the server couldn't leave out
+                    if (global.convs?.[content.place]?.messages?.[content.id] !== undefined) break
                     if(message.content.content.place === global.state.activeConv){
                         handleMessageGroup(message.content.content)
                         addElement('global.convs['.concat(message.content.content.place,'].messages'), message.content.content)
@@ -84,7 +91,7 @@ export async function onMessage(event) {
                         if (isChannel && document.visibilityState === 'visible') {
                             window.markChannelRead?.(content.place, content.server)
                         }
-                    }else{
+                    }else if (!own){
                         if (content.vocal !== undefined) {
                             // Vocal channel chat: no unread marker in the sidebar yet
                             // (its @mentions still ping through the "mention" event).

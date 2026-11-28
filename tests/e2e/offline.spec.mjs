@@ -97,6 +97,56 @@ test.describe('Offline mode - E2E', () => {
         await context.setOffline(false);
     });
 
+    test('Uploaded images seen online stay visible offline (they live on the content site)', async ({ page, context }) => {
+        const suffix = Date.now();
+        await loginUser(page, `e2e_offline_img_${suffix}`);
+        await waitForAppReady(page);
+        await registerServiceWorker(page);
+        await page.reload();
+        await waitForAppReady(page);
+        await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15000 });
+
+        // A private file (a channel attachment, through /attachment) and a public one (an avatar)
+        const serverId = await createServerViaUi(page);
+        await openServerFromSidebarById(page, serverId);
+        await expectServerLoadedWithDefaultChannel(page, serverId);
+        const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        const urls = await page.evaluate(async (PNG) => {
+            const post = (url, body) => fetch(url, { method: 'POST', credentials: 'include',
+                headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+            const sent = await post(`/send_message?conv=${encodeURIComponent(JSON.stringify({ id: window.global.state.activeConv }))}&content=pic`,
+                { attachments: [{ dataUrl: PNG, filename: 'pic.png', mimeType: 'image/png' }] });
+            let atts = sent.message.attachments;
+            if (typeof atts === 'string') atts = JSON.parse(atts);
+            const { pfp } = await post('/change_pfp', { value: PNG });
+            return [window.attachmentUrl(atts[0].filepath), window.attachmentUrl(pfp)];
+        }, PNG);
+        expect(urls[0]).toMatch(/^\/attachment\?path=text_/);
+        expect(urls[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
+
+        const widths = () => page.evaluate((urls) => Promise.all(urls.map((src) => new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(img.naturalWidth);
+            img.onerror = () => resolve(0);
+            img.src = src;
+        }))), urls);
+        expect(await widths()).toEqual([1, 1]);   // seen online: cached by the service worker
+        // (in its own cache — not merely the browser's HTTP/memory caches)
+        await expect.poll(() => page.evaluate(async (urls) => {
+            const cache = await caches.open((await caches.keys()).find((k) => k.startsWith('mycelium-shell-')));
+            return Promise.all(urls.map(async (u) => !!(await cache.match(new URL(u, location.href).href))));
+        }, urls)).toEqual([true, true]);
+
+        await context.setOffline(true);
+        try {
+            await page.reload();   // a fresh document: nothing left in its memory cache
+            await page.waitForFunction(() => window.global?.state?._ready === true, null, { timeout: 15000 });
+            expect(await widths()).toEqual([1, 1]);
+        } finally {
+            await context.setOffline(false);
+        }
+    });
+
     test('Logout clears the offline snapshot', async ({ page }) => {
         const suffix = Date.now();
         await loginUser(page, `e2e_offline_clr_${suffix}`);

@@ -1,11 +1,11 @@
 <h1>${_t("Vue d'ensemble du serveur")}</h1>
 <div class="inline" style="gap:0.6rem">
     <div class="circle blue big server-settings-icon">
-        ${global.state.currentServer?.pfp ? '<img src="/static/attachments/' + escapeHTML(global.state.currentServer.pfp) + '" alt="">' : '<span>' + escapeHTML(getSlug(global.state.currentServer.name)) + '</span>'}
+        ${global.state.currentServer?.pfp ? '<img src="' + escapeHTML(attachmentUrl(global.state.currentServer.pfp))+ '" alt="">' : '<span>' + escapeHTML(getSlug(global.state.currentServer.name)) + '</span>'}
     </div>
     <div class="server-name">
         <h2>${_t("NOM DU SERVEUR")}</h2>
-        <input id="name-input" type="text" maxlength="44" placeholder="${_t('nom du serveur')}" value="${escapeHTML(global.state.currentServer.name)}" oninput="updatePreview('formServer', event, 'global.state.currentServer.name')">
+        <input id="name-input" type="text" maxlength="44" placeholder="${_t('nom du serveur')}" value="${escapeHTML(global.state.currentServer.name)}" oninput="updatePreview('formServer', event, 'global.state.currentServer.name')" onkeydown="saveOnEnter(event, 'formServer')">
     </div>
 </div>
 <hr>

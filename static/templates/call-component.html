@@ -20,7 +20,7 @@ ${Subscribe('global.state.callManager.callViewState', () => {
              title="${global.user?.display || ''}"
              style="background: hsl(${(global.user?.id * 137.508) % 360}, 45%, 25%);">
             <div class="participant-avatar" id="avatar-local">
-                <img src="/static/attachments/${global.user?.pfp}"
+                <img src="${attachmentUrl(global.user?.pfp)}"
                      alt="${global.user?.display || ''}"
                      onerror="this.style.display='none'; this.closest('.call-participant').style.background='#c0392b'">
             </div>

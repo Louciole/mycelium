@@ -1,3 +1,4 @@
+import {} from "/static/attachment-url.mjs"; // attachmentUrl(): before anything renders a template
 import {} from "/static/dialogs.mjs"; // uiAlert / uiConfirm / uiPrompt (in-app alert(), confirm(), prompt())
 import {initNavigation, printWatermark, goTo} from "/static/framework/navigation.mjs"
 import {handleHashRoute} from "/static/navigation.mjs"
@@ -17,7 +18,7 @@ import {} from "/static/search.mjs"; // Ctrl+K global search palette
 import { initDrag } from "./drag.mjs";
 import emojis from "/static/emojis.mjs";
 import {addElement, deleteElement, pushElement, setElement, updateElement} from "/static/framework/vesta.mjs";
-import {xhr} from "./framework/templating.mjs";
+import {xhr, escapeHTML} from "./framework/templating.mjs";
 import {initTranslations} from "./translations/translation.mjs";
 import {initConnectivity} from "/static/framework/connectivity.mjs";
 import {loadSnapshot, saveSnapshot, configurePersistence} from "/static/framework/persistence.mjs";
@@ -33,8 +34,9 @@ import {} from "/static/system-messages.mjs"; // System notices (dice rolls…) 
 import {} from "/static/forum.mjs"; // Forum channels: posts, tags, layouts
 import {} from "/static/moderation.mjs"; // Kick/ban/timeout, reports, Moderation tab, op panel
 import {} from "/static/roles.mjs"; // Server settings › Roles (list, editor, hierarchy)
-import {} from "/static/channel-permissions.mjs"; // Channel settings › Permissions (overwrites)
+import {channelTypeOf} from "/static/channel-permissions.mjs"; // Channel settings › Permissions (overwrites)
 import {} from "/static/channel-menu.mjs"; // Right-click menu of a sidebar channel
+import {} from "/static/accounts.mjs"; // Profile menu › Switch Accounts (several accounts on one device)
 // Capacitor bridge — only activates when running inside a native shell
 import { hideSplash, registerPushNotifications } from "/static/capacitor-bridge.mjs";
 
@@ -168,7 +170,7 @@ export function postWS(){
         const savedConv = global.state.activeConv;
         global.state.activeConv = id;
         const xhr2 = new XMLHttpRequest();
-        xhr2.open('GET', `send_message?conv=${encodeURI(JSON.stringify({id}))}&content=${encodeURIComponent(message)}&reply=`, true);
+        xhr2.open('GET', `send_message?conv=${encodeURI(JSON.stringify({id}))}&content=${encodeURIComponent(message)}&reply=&client_id=`, true);
         xhr2.withCredentials = true;
         xhr2.send();
         global.state.activeConv = savedConv;
@@ -432,7 +434,7 @@ function searchEmojis(event) {
 
     const customHtml = customResults.map(e =>
         `<div class="item custom-emoji-item" title=":${e.name}:" onclick="insertCustomEmoji('custom:${e.serverId}:${e.id}','${e.name}','${insertTarget}','${e.file}')">` +
-        `<img src="/static/attachments/${e.file}" style="width:1.5rem;height:1.5rem;object-fit:cover"></div>`
+        `<img src="${attachmentUrl(e.file)}" style="width:1.5rem;height:1.5rem;object-fit:cover"></div>`
     ).join('')
 
     scrollable.innerHTML = `<div class="search-results"><div class="cat">${standardHtml}${customHtml}</div></div>`
@@ -498,7 +500,7 @@ function getCustomEmojiCatHtml(target) {
     return servers.map(server => {
         const items = server.customEmojis.map(e =>
             `<div class="item custom-emoji-item" title=":${e.name}:" onclick="insertCustomEmoji('custom:${server.id}:${e.id}','${e.name}','${target}','${e.file}')">` +
-            `<img src="/static/attachments/${e.file}" style="width:2rem;height:2rem;object-fit:cover">` +
+            `<img src="${attachmentUrl(e.file)}" style="width:2rem;height:2rem;object-fit:cover">` +
             `</div>`
         ).join('')
         return `<div class="group" id="emoji-cat-server-${server.id}">` +
@@ -516,7 +518,7 @@ function getCustomEmojiScrollHtml() {
     const serversWithEmojis = Object.values(global.servers || {}).filter(s => s.customEmojis && s.customEmojis.length > 0)
     return serversWithEmojis.map(server => {
         const icon = server.pfp
-            ? `<img src="/static/attachments/${server.pfp}" style="width:1.3rem;height:1.3rem;border-radius:50%;object-fit:cover">`
+            ? `<img src="${attachmentUrl(server.pfp)}" style="width:1.3rem;height:1.3rem;border-radius:50%;object-fit:cover">`
             : `<div class="circle blue" style="width:1.3rem;height:1.3rem;font-size:0.6rem">${server.name.charAt(0)}</div>`
         return `<a class="icon-wrapper" href="#emoji-cat-server-${server.id}">${icon}</a>`
     }).join('')
@@ -573,7 +575,8 @@ function Save(endpoint="change_profile"){
                 else console.warn("Save: no saver for channel field", key)
             }else if (endpoint === "editChannel") {
                 const id = global.state.modaltarget.dataset.id
-                const type = global.state.modaltarget.dataset.type
+                // The server's type ("textual"), not the sidebar's data-type ("conv")
+                const type = channelTypeOf(global.state.modaltarget)
                 const newValue = global.state["currentForm"][key].value
 
                 const channelId = parseInt(id)
@@ -583,7 +586,7 @@ function Save(endpoint="change_profile"){
 
                 if (type === "vocal") {
                     channelArray = global.state.currentServer.dirs.vocals
-                }else if (type === "conv") {
+                }else if (type === "textual") {
                     channelArray = global.state.currentServer.dirs.channels
                 }else if (type === "note") {
                     channelArray = global.state.currentServer.dirs.notes
@@ -695,7 +698,7 @@ function deliverMessage(message){
         }
     }
     const req = xhr(
-        "send_message?conv=".concat(encodeURI(JSON.stringify({'id':message.place})), "&content=", encodeURIComponent(p.content), "&reply=", p.reply),
+        "send_message?conv=".concat(encodeURI(JSON.stringify({'id':message.place})), "&content=", encodeURIComponent(p.content), "&reply=", p.reply) + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''),
         onload, "POST", true, {"attachments": p.attachments, "command": p.command}
     )
     // Network-level failures: offline / unreachable fire onerror; a hung
@@ -759,6 +762,57 @@ function rerenderMessage(message, oldId = message.id){
     if (group){
         group.outerHTML = fillWith('message', [message])
     }
+}
+
+// Drop a deleted message (own delete, message_deleted WS notif, moderation) from
+// its conv's data and from the screen. Each message only has its own .group
+// wrapper, but the first one of a messageGroup sits inside the group header
+// (pfp, name, time): the whole messageGroup is redrawn, or removed with its date
+// separator when it was the last message, and the next one redrawn since its
+// separator depends on the previous group. Idempotent: the deleter's tab gets
+// both the HTTP answer and the WS notif.
+function removeMessageLocally(msgId){
+    const key = String(msgId)
+    const cid = Object.keys(global.convs || {}).find(c => global.convs[c]?.messages?.[key] !== undefined)
+    if (cid === undefined) return
+    const conv = global.convs[cid]
+    const message = conv.messages[key]
+    delete conv.messages[key]
+
+    const groups = conv.messageGroups || []
+    const g = groups.findIndex(group => group.messages.includes(message))
+    if (g === -1) return
+    const group = groups[g]
+    group.messages.splice(group.messages.indexOf(message), 1)
+    if (!group.messages.length){
+        groups.splice(g, 1)
+        groups.forEach((gr, i) => gr.id = i)   // getSeparator reads messageGroups[id-1]
+    }
+
+    // getSeparator/getAnswerBlock render against the active conv only
+    const groupEl = document.getElementById('message-' + key)?.closest('.message-group')
+    if (!groupEl || String(global.state.activeConv) !== String(cid)) return
+    let nextEl = groupEl.nextElementSibling
+    while (nextEl && !nextEl.classList.contains('message-group')) nextEl = nextEl.nextElementSibling
+
+    const container = groupEl.parentElement
+    if (group.messages.length){
+        replaceGroupDom(groupEl, group)
+    }else{
+        replaceGroupDom(groupEl, null)
+        if (nextEl && groups[g]) replaceGroupDom(nextEl, groups[g])
+    }
+    requestAnimationFrame(() => window.mountAllConvSpreadsheets?.(container))
+}
+window.removeMessageLocally = removeMessageLocally
+
+// Swap a rendered messageGroup (its .message-group and own date separator) for
+// a fresh render of `group`, or just remove it when `group` is null.
+function replaceGroupDom(groupEl, group){
+    const prev = groupEl.previousElementSibling
+    if (prev?.classList.contains('separator')) prev.remove()
+    if (group) groupEl.insertAdjacentHTML('beforebegin', fillWith('messageGroup', [group]))
+    groupEl.remove()
 }
 
 // Retry a message that failed to send, from the red retry icon.
@@ -860,9 +914,12 @@ function resizeHeight(event, target = undefined){
 window.resizeHeight = resizeHeight
 
 function getConvName(conv,inputable = false){
+    // Conv/group names and member display names are untrusted; this is rendered
+    // raw by callers (innerHTML / attributes), so getConvName returns an
+    // HTML-safe string. The raw value is still cached on conv.name for logic.
     if (conv.private || !inputable){
         if(conv.name){
-            return conv.name
+            return escapeHTML(conv.name)
         }
 
         let name = ""
@@ -875,9 +932,9 @@ function getConvName(conv,inputable = false){
             }
         }
         conv.name=name
-        return name
+        return escapeHTML(name)
     }else{
-        return `<input value="${conv.name ? conv.name : ''}" onblur="renameConv(event,${conv.id})" onkeydown="checkEnter(event, ()=>{renameConv(event,${conv.id})})")>`
+        return `<input value="${conv.name ? escapeHTML(conv.name) : ''}" onblur="renameConv(event,${conv.id})" onkeydown="checkEnter(event, ()=>{renameConv(event,${conv.id})})")>`
     }
 }
 window.getConvName = getConvName
@@ -914,14 +971,16 @@ function getAnswerBlock(element){
             return ""
         }
 
+        // og.body: "<" stored as "&lt;" when loaded from history, raw when received live
+        // (drive-links.mjs): back to the text, then escaped once.
         return `<div class="inline reply">
 <div class="replyLineBox">
     <div class="replyLine">
     </div>
 </div>
-<div class="circle red small" style="background-image:url(/static/attachments/${global.users[og.sender]?.pfp});background-size:cover;"></div>
-<b>@${global.users[og.sender].display}</b>
-<a href="#message-${og.id}" class="ellipsis">${og.body}</a>
+<div class="circle red small" style="background-image:url(${escapeHTML(attachmentUrl(global.users[og.sender]?.pfp))});background-size:cover;"></div>
+<b>@${escapeHTML(global.users[og.sender].display)}</b>
+<a href="#message-${og.id}" class="ellipsis">${escapeHTML(String(og.body ?? '').replace(/&lt;/g, '<'))}</a>
 </div>`
     }else{
         return ""
@@ -995,9 +1054,9 @@ function getUserStatus(id, customOnly=false){
         }
 
         if(global.users[id]?.status?.emoji){
-            return global.users[id].status.emoji.concat(" ",global.users[id].status.text)
+            return escapeHTML(global.users[id].status.emoji.concat(" ",global.users[id].status.text))
         }else{
-            return global.users[id].status.text
+            return escapeHTML(global.users[id].status.text)
         }
     }else{
         return _t("Online")
@@ -1037,11 +1096,12 @@ configurePersistence({
     keys: ['user', 'users', 'servers', 'convs', 'privateConvs', 'forums'],
     dbName: 'mycelium',
 })
-// Logout (and account deletion) wipe the snapshot: the notes' cache goes with it
+// Logout wipes the account's snapshot (account deletion: every snapshot): its notes' cache
+// goes with it, the other accounts of the device keep theirs (noteSync.mjs)
 const clearFrameworkSnapshot = window.clearSnapshot
-window.clearSnapshot = async () => {
-    await clearNotesCache().catch(() => {})
-    return clearFrameworkSnapshot?.()
+window.clearSnapshot = async (account) => {
+    await clearNotesCache(account).catch(() => {})
+    return clearFrameworkSnapshot?.(account)
 }
 initConnectivity({ bannerText: 'Hors-ligne — données enregistrées' })
 // Snapshot the navigable state when the app is hidden/closed (covers mobile

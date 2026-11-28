@@ -7,7 +7,7 @@ methods that remain on the class (``getUser``, ``getUsersStatus``, ``isAdmin``,
 """
 import json
 import re
-import random
+import secrets
 import datetime
 
 from vesta import Server, HTTPError
@@ -50,6 +50,11 @@ def register_device(self, token, platform='android'):
             "token": token,
             "platform": platform,
         })
+    # A phone notifies one account: the active one, which registers its token at boot.
+    # The device's other accounts (switch_account) stop receiving its pushes.
+    self.db._do(lambda conn: conn.execute(
+        "DELETE FROM device_token WHERE token = %s AND account <> %s", (token, uid)
+    ))
 
     return json.dumps({"status": "ok"})
 
@@ -68,6 +73,33 @@ def unregister_device(self, token=''):
             (uid, token)
         ))
     return json.dumps({"status": "ok"})
+
+
+# ----------------------------- device accounts -----------------------------
+
+@Server.expose
+def get_device_accounts(self):
+    """The accounts this device is logged into (Vesta's keyring), the active one
+    first: [{id, active, verified, username, display, pfp}]. Switching and logging
+    out one of them are Vesta's /switchAccount and /logoutAccount."""
+    accounts = self.deviceAccounts()
+    ids = [a["account"] for a in accounts]
+    profiles = {p["id"]: p for p in self.db.getFilters("mycelium_account", ["id", "in", ids]) or []}
+    logins = {a["id"]: a for a in self.uniauth.getFilters("account", ["id", "in", ids]) or []}
+    result = []
+    for a in accounts:
+        profile = profiles.get(a["account"]) or {}
+        login = logins.get(a["account"]) or {}
+        result.append({
+            "id": a["account"],
+            "active": a["active"],
+            "verified": bool(login.get("verified")),
+            # No profile yet: an account still waiting for its verification code
+            "username": profile.get("username") or login.get("email"),
+            "display": profile.get("display"),
+            "pfp": profile.get("pfp"),
+        })
+    return json.dumps(result, default=str)
 
 
 # ----------------------------- identity ------------------------------------
@@ -127,6 +159,9 @@ def get_user_info(self):
     user["additional_emails"] = self.uniauth.getAll("additional_mail", uid, "account")
     user["isAdmin"] = self.isAdmin(uid)
     user["storage_quota"] = USER_STORAGE_QUOTA
+    # Contact & friend-request privacy flags (defaults applied for older NULL rows),
+    # read at boot into global.user.privacy for the settings UI.
+    user["privacy"] = self.privacy_settings(uid)
     return json.dumps(user, default=str)
 
 
@@ -215,13 +250,61 @@ def set_notification_override(self, target_id, target_type, muted=None, minutes=
 
 # --------------------------- friends & blocks ------------------------------
 
+PRIVACY_FIELDS = (
+    "dm_from_server_members", "dm_message_requests",
+    "friend_req_everyone", "friend_req_fof", "friend_req_server",
+    "friend_req_show_messages",
+)
+
+
 @Server.expose
 def block_user(self, user_id):
     uid = self.getUser()
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        raise HTTPError(self.response, 400, "invalid user")
+    if user_id == uid:
+        raise HTTPError(self.response, 400, "you can't block yourself")
+    if not self.db.getSomething("mycelium_account", user_id):
+        raise HTTPError(self.response, 404, "user not found")
     if self.db.getFilters("blockship", ["blocker", "=", uid, "and", "blocked", "=", user_id]):
         return json.dumps({"status": "already_blocked"})
     block_id = self.db.insertDict("blockship", {"blocker": uid, "blocked": user_id}, getId=True)
+    # The friendship goes too, and pending requests either way: none can be accepted
+    # across a block (Discord semantics). Unblocking doesn't bring the friendship back.
+    for pair in ((uid, user_id), (user_id, uid)):
+        for r in self.db.getFilters("boatakopin", ["kopinprincipal", "=", pair[0], "and", "kopinsecondaire", "=", pair[1]]) or []:
+            self.db.deleteSomething("boatakopin", r["id"])
     return json.dumps({"status": "ok", "id": block_id})
+
+
+@Server.expose
+def unblock_user(self, user_id):
+    """Remove the caller's block on user_id. Fail-closed: 404 if no such block."""
+    uid = self.getUser()
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        raise HTTPError(self.response, 400, "invalid user")
+    rows = self.db.getFilters("blockship", ["blocker", "=", uid, "and", "blocked", "=", user_id])
+    if not rows:
+        raise HTTPError(self.response, 404, "not blocked")
+    for r in rows:
+        self.db.deleteSomething("blockship", r["id"])
+    return json.dumps({"status": "ok", "id": rows[0]["id"]})
+
+
+@Server.expose
+def change_privacy(self, key, value):
+    """Update one contact/friend-request privacy flag for the caller. Toggles save
+    instantly (no save bar); the client handles the 4xx on an invalid key."""
+    uid = self.getUser()
+    if key not in PRIVACY_FIELDS:
+        raise HTTPError(self.response, 400, "invalid setting")
+    val = value == "true"
+    self.db.edit("mycelium_account", uid, key, val)
+    return json.dumps({"status": "ok", "key": key, "value": val})
 
 
 @Server.expose
@@ -233,12 +316,21 @@ def add_friend(self, username):
     if friend['id'] == uid:
         return json.dumps({"error": "You can't add yourself as a friend"})
 
+    # Fail-closed: a block either way hides the user (don't leak that you're blocked).
+    if self.is_blocked(uid, friend['id']):
+        return json.dumps({"error": "user not found"})
+
     friendship = self.db.getFilters("boatakopin",
                                     ["kopinprincipal", "=", uid, "and", "kopinsecondaire", "=", friend['id'],
                                      ") or (", "kopinprincipal", "=", friend['id'], "and", "kopinsecondaire",
                                      "=", uid, ')'], "(")
     if friendship:
         return json.dumps({"error": "already friends or invitation already sent"})
+
+    # Enforce the TARGET's friend-request privacy (everyone / friends-of-friends /
+    # shared-server), fail-closed.
+    if not self.can_friend_request(uid, friend['id']):
+        return json.dumps({"error": "this user doesn't accept friend requests"})
 
     request = {"kopinprincipal": uid, "kopinsecondaire": friend['id'], "accepted": False}
     request["id"] = self.db.insertDict("boatakopin", request, True)
@@ -250,6 +342,10 @@ def add_friend(self, username):
 def accept_friend(self, invitation_id):
     uid = self.getUser()
     friendship = self.db.getFilters("boatakopin", ["id", "=", invitation_id, "and", "kopinsecondaire", "=", uid])
+    # Fail-closed: a request sent before a block (either way) can't be accepted —
+    # answered like an unknown request (a block is never told)
+    if friendship and self.is_blocked(uid, friendship[0]["kopinprincipal"]):
+        raise HTTPError(self.response, 403, "forbidden")
     if friendship:
         self.db.edit("boatakopin", invitation_id, "accepted", True)
         conv_id = self.db.insertDict('conversation', {'name': ""}, getId=True)
@@ -417,9 +513,9 @@ def create_api_key(self, name="", permissions="[]"):
     except Exception:
         permissions_parsed = []
 
-    new_key = ''.join(random.choices(B62, k=40))
+    new_key = ''.join(secrets.choice(B62) for _ in range(40))
     while self.db.getSomething("api_key", new_key, "key"):
-        new_key = ''.join(random.choices(B62, k=40))
+        new_key = ''.join(secrets.choice(B62) for _ in range(40))
 
     key_id = self.db.insertDict("api_key", {"key": new_key, "owner": uid, "name": name}, getId=True)
     created = datetime.datetime.now()
@@ -452,9 +548,9 @@ def regenerate_api_key(self, key_id):
     if keyrow.get("owner") != uid:
         raise HTTPError(self.response, 403, "forbidden")
 
-    new_key = ''.join(random.choices(B62, k=40))
+    new_key = ''.join(secrets.choice(B62) for _ in range(40))
     while self.db.getSomething("api_key", new_key, "key"):
-        new_key = ''.join(random.choices(B62, k=40))
+        new_key = ''.join(secrets.choice(B62) for _ in range(40))
 
     self.db.edit("api_key", key_id, "key", new_key)
     return json.dumps({"key": new_key})

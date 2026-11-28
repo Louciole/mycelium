@@ -4,10 +4,10 @@ ${isSystemMessage(element.messages[0]) ? fillWith('system-message', [element.mes
   <div class="first-message-wrapper">
     ${getAnswerBlock(element)}
     <div class="first-message">
-      ${Subscribe('global.users['+element.messages[0].sender+'].pfp',()=>{return 'background-image:url(/static/attachments/'+global.users[element.messages[0].sender]?.pfp+');'},"pfp red",{"target":"style"})}
+      ${Subscribe('global.users['+element.messages[0].sender+'].pfp',()=>{return 'background-image:url(' + attachmentUrl(global.users[element.messages[0].sender]?.pfp)+');'},"pfp red",{"target":"style"})}
       <div class="message-block">
         <div class="sender" ${global.state.isServer && memberColor(element.messages[0].sender) ? "style='--text:" + escapeHTML(memberColor(element.messages[0].sender)) + "'" : ""} onclick="toggleProfileInfo(${element.messages[0].sender},event)">
-          ${Subscribe("global.users["+element.messages[0].sender.toString()+"].display", () => {return(global.users[element.messages[0].sender].display)},"h3")}
+          ${Subscribe("global.users["+element.messages[0].sender.toString()+"].display", () => {return escapeHTML(global.users[element.messages[0].sender].display)},"h3")}
           <p>${getTimeStr(element.messages[0].timestamp)}</p>
         </div>
         ${fillWith('message',[element.messages[0]])}

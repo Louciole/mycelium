@@ -227,6 +227,7 @@ export function loadConv(key){
     global.convs[key].messages = {}  // Source of truth: all messages by ID
 
     for(let message of messagesArray){
+        if (isBlockedUser(message.sender)) continue   // hide blocked users' history
         message.body = message.body.replace(/</g, "&lt;")
         if (typeof message.attachments === 'string') {
             try { message.attachments = JSON.parse(message.attachments) } catch(e) { message.attachments = [] }
@@ -292,6 +293,7 @@ function ingestConvMessages(key){
     global.convs[key].messages = {}  // Source of truth: all messages by ID
 
     for(let message of messagesArray){
+        if (isBlockedUser(message.sender)) continue   // hide blocked users' history
         message.body = message.body.replace(/</g, "&lt;")
         if (typeof message.attachments === 'string') {
             try { message.attachments = JSON.parse(message.attachments) } catch(e) { message.attachments = [] }
@@ -389,6 +391,7 @@ export function loadForumPost(postId){
     global.convs[postId].messages = {}  // Source of truth: all messages by ID
 
     for(let message of messagesArray){
+        if (isBlockedUser(message.sender)) continue   // hide blocked users' history
         message.body = message.body.replace(/</g, "&lt;")
         if (typeof message.attachments === 'string') {
             try { message.attachments = JSON.parse(message.attachments) } catch(e) { message.attachments = [] }
@@ -526,7 +529,9 @@ async function friend(action, element, event = undefined){
         element = lookFor(element.getAttribute("data-id"),global.user.friends)
         if (await uiConfirm(_t("Do you really want to remove {name} from your friends?").replace("{name}", global.users[getRelevantUser(element)].display), {danger: true, confirmLabel: _t("Remove")})){
             const remEffect = function(){
-                deleteElement("global.user.friends",element)
+                if (this.status !== 200) return   // xhr onload fires on 4xx too
+                const idx = global.user.friends.indexOf(element)
+                if (idx !== -1) deleteElement("global.user.friends", idx)   // by index (splice)
             }
             xhr("remove_friend?friendship_id=".concat(element.id),remEffect)
             closeFM()
@@ -538,15 +543,9 @@ async function friend(action, element, event = undefined){
             }
         }
 
-        for (let friendship in global.user.friends) {
-            if (getRelevantUser(friend) === element.id) {
-                const remEffect = function () {
-                    deleteElement("global.user.friends", element.id)
-                }
-                xhr("remove_friend?friendship_id=".concat(element.id), remEffect)
-                break
-            }
-        }
+        // block_user already deleted the friendship on the server: only the list is left
+        const idx = (global.user.friends || []).findIndex(f => getRelevantUser(f) == element.id)
+        if (idx !== -1) deleteElement("global.user.friends", idx)   // by index (splice)
     }
     else{
         // Map old action names to new endpoints
@@ -607,6 +606,8 @@ function canGroupWith(prev, message){
  */
 export function handleMessageGroup(message){
     console.log("handleMessageGroup",message)
+    // Consume global.user.blocked: drop live messages from blocked users (any place).
+    if (isBlockedUser(message.sender)) return
     if (typeof message.attachments === 'string') {
         try { message.attachments = JSON.parse(message.attachments) } catch(e) { message.attachments = [] }
     }
@@ -695,16 +696,63 @@ window.getDefaultMessage = getDefaultMessage
 
 function blockUser(id){
     const effect = function() {
+        if (this.status !== 200) return   // xhr onload fires on 4xx too
         const response = JSON.parse(this.responseText)
-        if(response.status === "ok"){
+        if(response.status === "ok" || response.status === "already_blocked"){
             friend('removeYES', {"id":id})
-            addElement("global.user.blocked",{"id":response.id, "blocked":id})
+            if (response.id !== undefined) addElement("global.user.blocked",{"id":response.id, "blocked":id})
         }
     };
 
     xhr("block_user?user_id=".concat(id),effect)
 }
 window.blockUser = blockUser
+
+// blockship id of the row where I block `id`, or undefined. global.user.blocked is
+// keyed by blockship id → {id, blocked}.
+export function blockshipIdFor(id){
+    const blocked = global.user?.blocked || {}
+    for (const bid in blocked){
+        if (blocked[bid].blocked === id) return blocked[bid].id
+    }
+    return undefined
+}
+window.blockshipIdFor = blockshipIdFor
+
+// Do I block this user? (consumes global.user.blocked — used to hide their messages)
+export function isBlockedUser(id){
+    return blockshipIdFor(id) !== undefined
+}
+window.isBlockedUser = isBlockedUser
+
+function unblockUser(id, blockshipId){
+    if (blockshipId === undefined) blockshipId = blockshipIdFor(id)
+    const effect = function() {
+        if (this.status !== 200) return   // fail-closed: 404 when not actually blocked
+        const response = JSON.parse(this.responseText)
+        const bid = response.id !== undefined ? response.id : blockshipId
+        if (bid !== undefined) deleteElementDict("global.user.blocked", bid)
+    };
+    xhr("unblock_user?user_id=".concat(id), effect)
+}
+window.unblockUser = unblockUser
+
+// Contact & friend-request privacy toggles save instantly (Discord UX, no save bar).
+// Optimistic update + revert on a non-200 (xhr onload fires on 4xx too).
+function setPrivacyPref(key, value){
+    if (!global.user.privacy) global.user.privacy = {}
+    const previous = global.user.privacy[key]
+    setElement("global.user.privacy."+key, value)
+    const effect = function(){
+        if (this.status !== 200){
+            setElement("global.user.privacy."+key, previous)   // revert
+            const input = document.getElementById("privacy-"+key)
+            if (input) input.checked = previous
+        }
+    }
+    xhr("change_privacy?key="+encodeURIComponent(key)+"&value="+(value ? "true" : "false"), effect, "POST")
+}
+window.setPrivacyPref = setPrivacyPref
 
 function initPendingMembers(){
     if (!global.state.pendingConvMembers[global.state.activeConv]){
@@ -875,21 +923,20 @@ function showQuotaExceeded(targetType) {
 window.showQuotaExceeded = showQuotaExceeded
 
 /**
- * Handle 413 quota exceeded response from server
+ * Handle a 413 answer: a full storage (_checkQuota's JSON) or a request too large for a
+ * proxy or the server (nginx's HTML page, Vesta's "Payload Too Large"), which is no quota.
  * @param {XMLHttpRequest} response
- * @returns {boolean} true if quota was exceeded
+ * @returns {boolean} true if it was a 413 (its message is shown)
  */
 function handleQuotaError(response) {
-    if (response.status === 413) {
-        try {
-            const err = JSON.parse(response.responseText)
-            showQuotaExceeded(err.target_type || 'server')
-        } catch(e) {
-            showQuotaExceeded('server')
-        }
-        return true
-    }
-    return false
+    if (response.status !== 413) return false
+    // Vesta prefixes plain-text errors with their status line: "413 Payload Too Large {...}"
+    const text = response.responseText || ""
+    let err = null
+    try { err = JSON.parse(text.slice(text.indexOf("{"))) } catch(e) {}
+    if (err?.error === "storage_quota_exceeded") showQuotaExceeded(err.target_type)
+    else uiAlert(_t("This file is too large to be sent."), {title: _t("File too large")})
+    return true
 }
 window.handleQuotaError = handleQuotaError
 
@@ -1468,6 +1515,8 @@ function createCat(){
         }
     }
     xhr("edit_server_category?server_id="+global.state.currentServer.id+"&action=create", onload)
+    // Like createChan: the server menu closes, it would hide the new category
+    closeFM()
 }
 window.createCat = createCat
 

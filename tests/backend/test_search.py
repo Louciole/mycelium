@@ -4,7 +4,7 @@ Covers: trigram+unaccent matching, accessserver isolation, private-channel
 filtering through checkChannelAccess, forum post and drive folder results
 (including ancestor paths), frecency shape, and query validation.
 
-Requires db/migrate_search.sql to be applied to the test database (pg_trgm,
+Requires db/schema.sql (its search part) to be applied to the test database (pg_trgm,
 unaccent, f_unaccent + indexes).
 """
 

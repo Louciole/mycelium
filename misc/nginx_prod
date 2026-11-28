@@ -13,12 +13,70 @@ server{
         root /var/www/html/mycelium;
     }
 
+    # User uploads are never served from the app's origin: they live on the content
+    # site below. Old links go through the app, which checks access to a private
+    # file and redirects (routes/attachments.py).
+    location /static/attachments/ {
+        absolute_redirect off;   # a relative Location: behind the CDN, scheme+host stay right
+        rewrite ^/static/attachments/(.*)$ /attachment?path=$1? redirect;
+    }
+
     location / {
         client_max_body_size 100M;
         proxy_set_header Host $host;
         proxy_pass "http://127.0.0.1:[SERV-PORT]";
         proxy_redirect off;
         proxy_request_buffering off;
+    }
+}
+
+# ── User content: uploads, on another site than the app ([CONTENT] ORIGIN) ──────
+# Another registrable domain: the app's cookies never reach it, its requests to the
+# app carry none (SameSite=Strict), and nothing on it can set cookies for the app.
+# It sets no cookie and never proxies to the app. Every response is sandboxed
+# (opaque origin: no scripts, forms, plugins, cookies), except PDFs, which browsers
+# won't render sandboxed (their viewer isolates a PDF's scripts from any origin).
+# NB: bio.kip.yt is the same site: keep the sandbox on EVERY response here.
+map $uri $mycelium_content_csp {
+    ~*\.pdf$ "frame-ancestors https://mycelium.carbonlab.dev";
+    default  "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; font-src 'self' data:; frame-ancestors https://mycelium.carbonlab.dev";
+}
+# Private files (any in a folder: routes/attachments.py) need a signed URL and stay
+# out of shared caches; public files are content-addressed, so never change.
+map $uri $mycelium_content_cache {
+    ~^/[^/]+/ "private, max-age=3600";
+    default "public, max-age=31536000, immutable";
+}
+
+server{
+    listen 80;
+    server_name mycelium.kip.yt;
+    root /var/www/html/mycelium/static/attachments;
+    autoindex off;
+
+    # SECRET of server.ini's CONTENT section, filled in by `vesta nginx setup`
+    set $content_secret "[CONTENT.SECRET]";
+
+    add_header Content-Security-Policy $mycelium_content_csp always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Cross-Origin-Resource-Policy "cross-origin" always;
+    # Readable cross-origin (the service worker caches images in CORS mode): no cookie
+    # is ever involved, and a private file still needs its signed URL.
+    add_header Access-Control-Allow-Origin "*";
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Cache-Control $mycelium_content_cache;   # not on errors
+
+    # A private file: e = expiry, s = md5 signature (server.py, content_url)
+    # In a folder = private (public files sit at the root; which folders exist and
+    # who reads them: routes/attachments.py, PRIVATE_FOLDERS).
+    location ~ ^/[^/]+/ {
+        secure_link $arg_s,$arg_e;
+        secure_link_md5 "$secure_link_expires$uri $content_secret";
+        if ($secure_link = "") { return 403; }
+        if ($secure_link = "0") { return 410; }
+    }
+
+    location / {
     }
 }
 

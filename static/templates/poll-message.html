@@ -1,5 +1,5 @@
 <div class="poll-message" data-poll-id="${element.poll.id}">
-    <h3>${element.poll.question}</h3>
+    <h3>${escapeHTML(element.poll.question)}</h3>
     <p class="poll-hint">${element.poll.multiple_choice ? _t('Select one or more answers') : _t('Select an answer')}</p>
     <div class="poll-option-list">
         ${element.poll.options.map(opt => `
@@ -8,7 +8,7 @@
                 <input type="checkbox" data-option-id="${opt.id}"
                     ${hasUserVotedOption(element.poll, opt.id) ? 'checked' : ''}
                     onclick="event.stopPropagation()"/>
-                <span>${opt.text}</span>
+                <span>${escapeHTML(opt.text)}</span>
             </div>
         `).join('')}
     </div>

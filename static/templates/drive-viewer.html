@@ -12,10 +12,10 @@
 <div class="drive-viewer-stage">
     ${element.count > 1 ? `<button type="button" class="drive-viewer-nav" title="${_t('Previous file')}" onclick="stepDriveViewer(-1)"><img class="icon" src="/static/icons/material/back.svg" alt="${_t('Previous file')}"/></button>` : ''}
     <div class="drive-viewer-content">
-        ${element.preview === 'image' ? `<img class="drive-viewer-media" src="/static/attachments/${escapeHTML(element.file.filepath)}" alt="${escapeHTML(element.file.filename)}"/>`
-        : element.preview === 'video' ? `<video class="drive-viewer-media" src="/static/attachments/${escapeHTML(element.file.filepath)}" controls autoplay></video>`
-        : element.preview === 'audio' ? `<audio src="/static/attachments/${escapeHTML(element.file.filepath)}" controls autoplay></audio>`
-        : element.preview === 'pdf' ? `<iframe class="drive-viewer-doc" src="/static/attachments/${escapeHTML(element.file.filepath)}" title="${escapeHTML(element.file.filename)}"></iframe>`
+        ${element.preview === 'image' ? `<img class="drive-viewer-media" src="${escapeHTML(attachmentUrl(element.file.filepath))}" alt="${escapeHTML(element.file.filename)}"/>`
+        : element.preview === 'video' ? `<video class="drive-viewer-media" src="${escapeHTML(attachmentUrl(element.file.filepath))}" controls autoplay></video>`
+        : element.preview === 'audio' ? `<audio src="${escapeHTML(attachmentUrl(element.file.filepath))}" controls autoplay></audio>`
+        : element.preview === 'pdf' ? `<iframe class="drive-viewer-doc" src="${escapeHTML(attachmentUrl(element.file.filepath))}" title="${escapeHTML(element.file.filename)}"></iframe>`
         : element.preview === 'text' ? Subscribe('global.drivePreviews[' + element.file.id + ']', (id = element.file.id) => drivePreviewTextHtml(id, 'drive-viewer-text'), 'drive-contents', {element: element.file.id})
         : `<div class="drive-viewer-none">
             ${driveKindBadge(element.file.filename, true)}

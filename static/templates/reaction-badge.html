@@ -1,5 +1,6 @@
 <div class="reaction-badge ${element.voters.includes(global.user.id) ? 'reacted' : ''}"
-     onclick="toggleReaction(${element.messageId}, '${element.emoji}')">
+     data-emoji="${escapeHTML(element.emoji)}"
+     onclick="toggleReaction(${element.messageId}, this.dataset.emoji)">
     ${(() => {
 
     // handle standard custom emojis
@@ -7,11 +8,11 @@
     const name = element.emoji.split(':')[2];
 
     const src = window.CUSTOM_EMOJIS?.[name];
-    if (src) return `<img class="emoji" src="${src}" style="width:1.3rem;height:1.3rem;object-fit:contain;border-radius:3px" title="${element.emoji}">`;
+    if (src) return `<img class="emoji" src="${src}" style="width:1.3rem;height:1.3rem;object-fit:contain;border-radius:3px" title="${escapeHTML(element.emoji)}">`;
     }
 
     if (!element.emoji.startsWith('custom:')) {
-    return `<span class="emoji">${element.emoji}</span>`;
+    return `<span class="emoji">${escapeHTML(element.emoji)}</span>`;
     }
 
 
@@ -22,7 +23,7 @@
     // 1. Check lazy-load cache (cross-server DMs)
     const cached = global.state?.customEmojiCache?.[eid];
     if (cached) {
-    return `<img class="emoji" src="/static/attachments/${cached.file}" style="width:1.3rem;height:1.3rem;object-fit:contain;border-radius:3px" title=":${cached.name}:">`;
+    return `<img class="emoji" src="${attachmentUrl(cached.file)}" style="width:1.3rem;height:1.3rem;object-fit:contain;border-radius:3px" title=":${escapeHTML(cached.name)}:">`;
     }
 
 
@@ -33,7 +34,7 @@
     seen.add(s.id);
     if (String(s.id) === String(sid)) {
     const e = (s.customEmojis || []).find(x => String(x.id) === String(eid));
-    if (e) return `<img class="emoji" src="/static/attachments/${e.file}" style="width:1.3rem;height:1.3rem;object-fit:contain;border-radius:3px" title=":${e.name}:">`;
+    if (e) return `<img class="emoji" src="${attachmentUrl(e.file)}" style="width:1.3rem;height:1.3rem;object-fit:contain;border-radius:3px" title=":${escapeHTML(e.name)}:">`;
     }
     }
 
@@ -45,7 +46,7 @@
         ${element.voters.length}
     </span>
     <div class="reaction-tooltip tooltip"
-         onclick="event.stopPropagation();openReactionVoters(${element.place}, ${element.messageId}, '${element.emoji}')">
+         onclick="event.stopPropagation();openReactionVoters(${element.place}, ${element.messageId}, this.closest('.reaction-badge').dataset.emoji)">
         ${renderReactionTooltipText(element.place, element.messageId, element.emoji, element.voters)}
     </div>
 </div>

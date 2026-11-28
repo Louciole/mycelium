@@ -140,7 +140,8 @@ class ForumMixin:
 
         attachmentList = []
         for attachment in attachments:
-            filepath = self.saveFile(attachment.get('dataUrl', ''))
+            # Private, with the forum (routes/attachments.py, message_folder)
+            filepath = self.saveFile(attachment.get('dataUrl', ''), category=f"forum_{int(forum_id)}")
             attachmentList.append({"mime": attachment.get('mimeType', ''), "filename": attachment.get('filename', 'file'), "filepath": filepath})
 
         post_id = self.db.insertDict("forum_post", {
