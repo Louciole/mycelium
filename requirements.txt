@@ -2,3 +2,4 @@ vesta-web
 requests
 firebase-admin
 psutil
+cryptography

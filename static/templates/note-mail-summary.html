@@ -1,0 +1,17 @@
+<div class="mail-summary">
+    <span class="mail-count">${element.summary().waiting ? _t("Chargement de la base…")
+        : element.summary().error === "database" ? _t("Choisis une base de la page.")
+        : element.summary().error === "column" ? _t("Choisis la colonne des adresses.")
+        : element.spec.mode === "list" ? (element.summary().mails.length + " " + (element.summary().mails.length === 1 ? _t("adresse") : _t("adresses")))
+        : (element.summary().mails.length + " " + _t("sur") + " " + element.summary().total + " " + _t("lignes"))}${
+        element.summary().invalid.length ? " · <span class='mail-bad'>" + element.summary().invalid.length + " " + (element.summary().invalid.length === 1 ? _t("adresse invalide") : _t("adresses invalides")) + "</span>" : ""}${
+        element.summary().already ? " · " + element.summary().already + " " + _t("déjà envoyés") : ""}${
+        element.summary().empty ? " · " + element.summary().empty + " " + _t("sans adresse") : ""}</span>
+    ${element.summary().invalid.length ? `<div class="mail-chips">${element.summary().invalid.slice(0, 8).map(a => `<span class="mail-chip bad">${escapeHTML(a)}</span>`).join("")}</div>` : ""}
+    <div class="mail-actions">
+        <button type="button" class="btn mail-test" onclick="mailBlock('${element.uuid}').sendTest()" ${element.data.can_send && element.mail.identity ? "" : "disabled"}>${_t("M'envoyer un test")}</button>
+        <button type="button" class="btn blue mail-send" onclick="mailBlock('${element.uuid}').openConfirm()"
+            title="${element.data.can_send ? "" : _t("Il faut le droit « Envoyer des mails »")}"
+            ${element.data.can_send && element.mail.identity && element.summary().mails.length && !element.running ? "" : "disabled"}>${element.sendLabel(element.summary().mails.length)}</button>
+    </div>
+</div>

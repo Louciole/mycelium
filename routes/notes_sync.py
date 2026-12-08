@@ -44,7 +44,7 @@ from vesta.http.response import Response
 
 from routes.note_compaction import compact, utf16_len
 from routes.workspaces import (_UUID_RE, _BLOCK_TYPE_RE, _clean_block_fields, _check_parent_block,
-                               _load_json_dict, _is_int, _is_number, ensure_block_resources,
+                               _load_json_dict, _is_int, _is_number, ensure_block_resources, RESOURCE_BLOCKS,
                                require_note_edit, sweep_note_images, LIST_TYPES, MAX_INDENT)
 
 SERVER_CLIENT = 0          # the server's own operations (first import of a note, legacy save_block)
@@ -504,7 +504,7 @@ def note_project(self, channel, seq, blocks):
                     "INSERT INTO note_block (uuid, channel, " + ", ".join(values) + ", proj_seq) "
                     "VALUES (%s, %s, " + ", ".join(["%s"] * len(values)) + ", %s) ON CONFLICT (uuid) DO NOTHING",
                     (block["uuid"], channel, *values.values(), seq)).rowcount
-            if written and not block["deleted"] and block["type"] in ("database", "spreadsheet"):
+            if written and not block["deleted"] and block["type"] in RESOURCE_BLOCKS:
                 resources.append(block)
     for block in resources:
         ensure_block_resources(self, channel, block["uuid"], block["type"])
@@ -513,14 +513,14 @@ def note_project(self, channel, seq, blocks):
 
 @Server.expose
 def note_ensure_block(self, channel, uuid, type):
-    """A block just turned into a database or a spreadsheet: its tables must exist before
+    """A block just turned into a database, a spreadsheet or a mail: its tables must exist before
     it mounts (its operations may still be on their way to the log). A row created here is
     hidden (deleted) until its block reaches the log and a client writes it (note_project):
     if its operations never land, it is never shown to search, the MCP or get_note_content."""
     uid = self.getUser()
     chan = require_note_edit(self, uid, channel)
     channel = int(chan["id"])
-    if not isinstance(uuid, str) or not _UUID_RE.match(uuid) or type not in ("database", "spreadsheet"):
+    if not isinstance(uuid, str) or not _UUID_RE.match(uuid) or type not in RESOURCE_BLOCKS:
         raise HTTPError(self.response, 400)
     row = self.db.getSomething("note_block", uuid, "uuid")
     if row and int(row["channel"]) != channel:
@@ -621,7 +621,7 @@ def save_block(self, channel, block, op="edit", client_id=None):
             conn.execute("UPDATE note_block SET proj_seq = %s WHERE id = %s", (head["seq"], row["id"]))
             created_type = changes.get("type")
             block_id = None
-    if created_type in ("database", "spreadsheet"):
+    if created_type in RESOURCE_BLOCKS:
         ensure_block_resources(self, channel, block["uuid"], created_type)
     return str(block_id) if block_id is not None else None
 

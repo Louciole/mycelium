@@ -1,0 +1,14 @@
+<div class="mail-dialog" role="dialog" aria-labelledby="mail-code-title">
+  <h2 id="mail-code-title">${_t("Vérifie la boîte")}</h2>
+  <p class="muted">${_t("On vient d'envoyer un code à")} <b>${escapeHTML(element.address)}</b>${_t(", depuis cette boîte.")}</p>
+  <label>${_t("Code")}
+    <input type="text" id="mail-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="${_t("6 chiffres")}" onkeydown="if (event.key === 'Enter') verifyMailIdentity(${Number(element.id)})">
+  </label>
+  <div class="mail-error" id="mail-error" style="display:none"></div>
+  <div class="mail-dialog-actions">
+    <div class="btn red mail-delete" onclick="deleteMailIdentity(${Number(element.id)})">${_t("Retirer")}</div>
+    <div class="btn mail-resend" onclick="resendMailIdentityCode(${Number(element.id)})">${_t("Renvoyer un code")}</div>
+    <div class="btn" onclick="closeMailIdentityDialog()">${_t("Plus tard")}</div>
+    <div class="btn blue" id="mail-verify" onclick="verifyMailIdentity(${Number(element.id)})">${_t("Vérifier")}</div>
+  </div>
+</div>

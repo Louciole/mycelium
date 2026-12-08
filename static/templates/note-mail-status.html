@@ -1,0 +1,25 @@
+${!element.campaign ? "" : `
+<div class="mail-status ${escapeHTML(element.campaign.status)}">
+    ${element.running ? `
+    <div class="mail-progress"><div style="width:${element.campaign.total ? Math.round(100 * (element.campaign.total - element.counts().waiting) / element.campaign.total) : 100}%"></div></div>
+    <div class="mail-status-line">
+        <span class="mail-status-text">${element.counts().sent} / ${element.campaign.total} ${_t("envoyés")}${element.counts().failed ? " · " + element.counts().failed + " " + _t("refusés") : ""}${
+            element.campaign.status === "paused" ? " · " + (element.campaign.error === "auth" ? _t("en pause : la boîte d'envoi a refusé la connexion")
+                : element.campaign.error === "identity" ? _t("en pause : l'adresse d'envoi n'est plus vérifiée") : _t("en pause")) : ""}</span>
+        ${element.data.can_send ? `
+        ${element.campaign.status === "running"
+            ? `<button type="button" class="btn mail-pause" onclick="mailBlock('${element.uuid}').campaignAction('pause')">${_t("Pause")}</button>`
+            : `<button type="button" class="btn mail-resume" onclick="mailBlock('${element.uuid}').campaignAction('resume')">${_t("Reprendre")}</button>`}
+        <button type="button" class="btn mail-cancel" onclick="mailBlock('${element.uuid}').campaignAction('cancel')">${_t("Annuler")}</button>` : ""}
+    </div>` : `
+    <div class="mail-status-line">
+        <span class="mail-status-text">${element.campaign.status === "cancelled" ? _t("Envoi annulé le") : _t("Envoyé le")} ${element.date(element.campaign.finished_at || element.campaign.created_at)} ${_t("à")} ${element.counts().sent} ${element.counts().sent === 1 ? _t("personne") : _t("personnes")}${
+            element.counts().failed ? " · " + element.counts().failed + " " + _t("refusés") : ""}${
+            element.counts().unknown ? " · " + element.counts().unknown + " " + _t("incertains") : ""}</span>
+        ${element.campaign.problems.length ? `<span class="mail-link mail-details" onclick="mailBlock('${element.uuid}').toggleDetails()">${element.details ? _t("Masquer") : _t("Détails")}</span>` : ""}
+    </div>`}
+    ${(element.running || element.details) && element.campaign.problems.length ? `
+    <ul class="mail-problems">
+        ${element.campaign.problems.map(p => `<li><b>${escapeHTML(p.address)}</b> <span class="muted">${p.status === "retry" ? _t("nouvel essai plus tard") : p.status === "unknown" ? _t("envoi interrompu, peut-être parti") : ""} ${escapeHTML(p.error || "")}</span></li>`).join("")}
+    </ul>` : ""}
+</div>`}

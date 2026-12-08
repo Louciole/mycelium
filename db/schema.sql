@@ -757,3 +757,88 @@ create index if not exists idx_conv_block_item_block on conv_block_item(block_id
 ALTER TABLE conv_block_item ALTER COLUMN block_id TYPE bigint;   -- was integer (a no-op once bigint)
 ALTER TABLE conv_block_item ADD COLUMN IF NOT EXISTS updated_by integer;
 ALTER TABLE conv_block_item ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 0;
+
+-- Sending addresses of a server (routes/mail.py), used by the notes mail blocks.
+-- The mailbox password is sealed with mailer.seal (key file outside the DB); an
+-- address can send once verified_at is set: a code sent from that mailbox to itself.
+create table if not exists mail_identity (
+    id bigserial NOT NULL PRIMARY KEY,
+    server integer NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+    address varchar(254) NOT NULL,
+    display_name varchar(100) NOT NULL DEFAULT '',
+    smtp_host varchar(253) NOT NULL,
+    smtp_port integer NOT NULL,
+    smtp_user varchar(254) NOT NULL,
+    smtp_secret text NOT NULL,
+    verified_at TIMESTAMP,
+    code_hash varchar(64),               -- sha256 of the pending verification code
+    code_expires TIMESTAMP,
+    code_tries integer NOT NULL DEFAULT 0,
+    created_by integer REFERENCES mycelium_account(id) ON DELETE SET NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (server, address)
+);
+
+-- A notes mail block (routes/mail_blocks.py): who it goes to and what it says. The
+-- recipients are a list of addresses or a database of the note:
+--   {"mode": "list", "list": ["a@b.fr", ...]}
+--   {"mode": "database", "database": "<block uuid>", "column": <column id>,
+--    "filter": {"column": <id>, "value": "…"} | null, "skip_sent": true}
+-- Subject and body are templates ({{ROW("Prénom")}}…): the browser renders each mail.
+create table if not exists note_mail (
+    id bigserial NOT NULL PRIMARY KEY,
+    block_uuid varchar(36) NOT NULL UNIQUE REFERENCES note_block(uuid) ON DELETE CASCADE,
+    channel integer NOT NULL,
+    identity bigint REFERENCES mail_identity(id) ON DELETE SET NULL,
+    recipients jsonb NOT NULL DEFAULT '{"mode": "list", "list": []}',
+    subject text NOT NULL DEFAULT '',
+    body text NOT NULL DEFAULT '',
+    version bigint NOT NULL DEFAULT 0,   -- bumped on every save: a send names the version it shows
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- One send of a mail block; its mails, rendered by the sender's browser, in mail_delivery.
+-- status: running | paused | done | cancelled. sent_column: the "Mail envoyé le" column
+-- stamped as mails go (skip_sent), null otherwise.
+create table if not exists mail_campaign (
+    id bigserial NOT NULL PRIMARY KEY,
+    mail_id bigint NOT NULL REFERENCES note_mail(id) ON DELETE CASCADE,
+    server integer NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+    identity bigint REFERENCES mail_identity(id) ON DELETE SET NULL,
+    sender integer REFERENCES mycelium_account(id) ON DELETE SET NULL,
+    subject text NOT NULL,
+    status varchar(12) NOT NULL DEFAULT 'running',
+    error varchar(20),                    -- why it paused itself (auth: the mailbox refused the login)
+    total integer NOT NULL,
+    sent_column bigint REFERENCES note_database_column(id) ON DELETE SET NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMP
+);
+create index if not exists idx_mail_campaign_mail on mail_campaign(mail_id);
+
+-- status: queued → sending → sent | failed (refused for good) | retry (later, next_at) |
+-- skipped (unsubscribed meanwhile) | unknown (the server stopped while sending it: never
+-- sent again, it may have left).
+create table if not exists mail_delivery (
+    id bigserial NOT NULL PRIMARY KEY,
+    campaign_id bigint NOT NULL REFERENCES mail_campaign(id) ON DELETE CASCADE,
+    address varchar(254) NOT NULL,
+    row_id bigint,                        -- note_database_row (database recipients)
+    subject text NOT NULL,
+    body text NOT NULL,
+    status varchar(10) NOT NULL DEFAULT 'queued',
+    attempts integer NOT NULL DEFAULT 0,
+    next_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    error varchar(300),
+    sent_at TIMESTAMP
+);
+create index if not exists idx_mail_delivery_campaign on mail_delivery(campaign_id, status);
+create index if not exists idx_mail_delivery_due on mail_delivery(status, next_at);
+
+-- Who asked a server's mails to stop (the link in every mail, RFC 8058 one-click).
+create table if not exists mail_unsubscribe (
+    server integer NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+    address varchar(254) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (server, address)
+);

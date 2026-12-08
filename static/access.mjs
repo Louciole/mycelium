@@ -27,6 +27,8 @@ const rights = {
     "timeout-members": {'name': 'timeout-members', 'category': 'moderation', 'label': 'Exclure temporairement', 'description': "Permet de réduire temporairement des membres au silence."},
     "edit-notes": {'name': 'edit-notes', 'category': 'workspaces', 'label': 'Modifier les notes', 'description': "Permet d'écrire dans les salons de notes : blocs, bases de données et tableurs."},
     "manage-files": {'name': 'manage-files', 'category': 'workspaces', 'label': 'Gérer les fichiers', 'description': "Permet de remplacer ou supprimer les fichiers et dossiers déposés par d'autres membres dans les drives."},
+    "manage-mail": {'name': 'manage-mail', 'category': 'workspaces', 'label': 'Gérer les adresses mail', 'description': "Permet d'ajouter, de modifier ou de retirer les adresses d'envoi du serveur."},
+    "send-mail": {'name': 'send-mail', 'category': 'workspaces', 'label': 'Envoyer des mails', 'description': "Permet d'envoyer les blocs mail des notes depuis les adresses du serveur."},
     "server-admin": {'name': 'server-admin', 'category': 'advanced', 'label': 'Administrateur', 'description': "Donne toutes les permissions du serveur et permet de le supprimer. C'est une permission dangereuse : accorde-la avec prudence."},
 }
 window.rights = rights;
@@ -57,7 +59,7 @@ const channelScopes = {
     textual: [...CHANNEL_COMMON, 'send-messages', 'manage-messages'],
     forum: [...CHANNEL_COMMON, 'send-messages', 'manage-messages'],
     drive: [...CHANNEL_COMMON, 'send-messages', 'manage-files'],
-    note: [...CHANNEL_COMMON, 'edit-notes'],
+    note: [...CHANNEL_COMMON, 'edit-notes', 'send-mail'],
     vocal: [...CHANNEL_COMMON, 'send-messages', 'manage-messages'],   // its text chat
 }
 // A category's overwrites may set any channel right; each channel keeps its own scope.
@@ -73,6 +75,7 @@ const channelRightTexts = {
     'manage-messages': {label: 'Gérer les messages', description: "Permet de supprimer les messages des autres membres dans ce salon (et d'épingler ou verrouiller les posts d'un forum)."},
     'edit-notes': {label: 'Modifier les notes', description: "Permet d'écrire dans ce salon de notes : blocs, bases de données et tableurs."},
     'manage-files': {label: 'Gérer les fichiers', description: "Permet de remplacer ou supprimer les fichiers déposés par d'autres membres dans ce drive."},
+    'send-mail': {label: 'Envoyer des mails', description: "Permet d'envoyer les blocs mail de ce salon de notes depuis les adresses du serveur."},
 }
 const channelRightOverrides = {
     forum: {'send-messages': {label: 'Envoyer des messages', description: "Permet de créer des posts et de répondre dans ce forum."}},
@@ -90,6 +93,7 @@ const channelRightOverrides = {
         'manage-messages': {label: 'Gérer les messages', description: "Permet de supprimer les messages des autres membres dans les salons de cette catégorie."},
         'edit-notes': {label: 'Modifier les notes', description: "Permet d'écrire dans les salons de notes de cette catégorie."},
         'manage-files': {label: 'Gérer les fichiers', description: "Permet de remplacer ou supprimer les fichiers des autres membres dans les drives de cette catégorie."},
+        'send-mail': {label: 'Envoyer des mails', description: "Permet d'envoyer les blocs mail des salons de notes de cette catégorie."},
     },
 }
 function channelRightText(right, type) {

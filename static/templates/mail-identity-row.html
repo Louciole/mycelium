@@ -1,0 +1,9 @@
+<div class="mail-identity-row" data-id="${Number(element.id)}">
+  <div class="mail-identity-names">
+    <span class="mail-identity-name">${escapeHTML(element.display_name || element.address)}</span>
+    <span class="muted">${escapeHTML(element.address)}</span>
+  </div>
+  ${element.verified
+    ? `<div class="btn mail-row-action" onclick="openMailIdentityForm(${Number(element.id)})">${_t("Modifier")}</div>`
+    : `<div class="btn mail-row-action pending" onclick="openMailIdentityCode(${Number(element.id)})">${_t("Saisir le code")}</div>`}
+</div>

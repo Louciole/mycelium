@@ -20,6 +20,8 @@ SERVER_PERMISSIONS = {
     "manage-messages",     # delete others' messages, pin/lock/delete forum posts
     "edit-notes",          # write in notes channels (blocks, databases, spreadsheets)
     "manage-files",        # overwrite/delete other people's drive files and folders
+    "manage-mail",         # the server's sending addresses (routes/mail.py)
+    "send-mail",           # send a notes mail block from one of those addresses
     "server-admin",
 }
 
@@ -40,7 +42,7 @@ CHANNEL_PERMISSIONS = {
     "textual": _CHANNEL_COMMON | {"send-messages", "manage-messages"},
     "forum": _CHANNEL_COMMON | {"send-messages", "manage-messages"},
     "drive": _CHANNEL_COMMON | {"send-messages", "manage-files"},
-    "note": _CHANNEL_COMMON | {"edit-notes"},
+    "note": _CHANNEL_COMMON | {"edit-notes", "send-mail"},
     "vocal": _CHANNEL_COMMON | {"send-messages", "manage-messages"},  # its text chat
 }
 CHANNEL_PERMISSIONS["category"] = set().union(*CHANNEL_PERMISSIONS.values())

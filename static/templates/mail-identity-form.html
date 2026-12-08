@@ -1,0 +1,30 @@
+<div class="mail-dialog" role="dialog" aria-labelledby="mail-form-title">
+  <h2 id="mail-form-title">${element.identity ? _t("Modifier l'adresse") : _t("Ajouter une adresse")}</h2>
+  ${element.identity
+    ? `<div class="mail-fixed-address"><span>${_t("Adresse")}</span><b id="mail-address-text">${escapeHTML(element.identity.address)}</b></div>`
+    : `<label>${_t("Adresse")}<input type="email" id="mail-address" autocomplete="off" oninput="guessMailServer()"></label>`}
+  <label>${element.identity ? _t("Nouveau mot de passe (facultatif)") : _t("Mot de passe de la boîte")}
+    <input type="password" id="mail-password" autocomplete="new-password">
+  </label>
+  <label>${_t("Nom affiché")}
+    <input type="text" id="mail-display-name" maxlength="100" value="${escapeHTML(element.identity?.display_name || "")}">
+  </label>
+  <div class="mail-server-line" id="mail-server-line"></div>
+  <div class="mail-server-fields" id="mail-server-fields" style="display:none">
+    <label>${_t("Serveur SMTP")}<input type="text" id="mail-smtp-host" autocomplete="off"></label>
+    <label>${_t("Port")}
+      <select id="mail-smtp-port">
+        <option value="587">587 (STARTTLS)</option>
+        <option value="465">465 (TLS)</option>
+        <option value="2525">2525 (STARTTLS)</option>
+      </select>
+    </label>
+    <label>${_t("Identifiant")}<input type="text" id="mail-smtp-user" autocomplete="off" placeholder="${_t("L'adresse, par défaut")}"></label>
+  </div>
+  <div class="mail-error" id="mail-error" style="display:none"></div>
+  <div class="mail-dialog-actions">
+    ${element.identity ? `<div class="btn red mail-delete" onclick="deleteMailIdentity(${Number(element.identity.id)})">${_t("Retirer")}</div>` : ""}
+    <div class="btn" onclick="closeMailIdentityDialog()">${_t("Annuler")}</div>
+    <div class="btn blue" id="mail-submit" onclick="submitMailIdentity()">${element.identity ? _t("Enregistrer") : _t("Continuer")}</div>
+  </div>
+</div>

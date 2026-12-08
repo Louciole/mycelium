@@ -1,0 +1,67 @@
+${element.failed ? `<div class="mail-loading muted">${_t("Impossible de charger ce mail.")}</div>` : !element.data ? `<div class="mail-loading muted">${_t("Chargement…")}</div>` : `
+<div class="mail-head">
+    <img class="icon" src="/static/icons/material/send.svg" alt=""/>
+    <span>${_t("Mail")}</span>
+</div>
+<div class="mail-fields">
+    <div class="mail-field">
+        <span class="mail-label">${_t("De")}</span>
+        ${element.data.identities.length ? `
+        <select class="mail-from" onchange="mailBlock('${element.uuid}').setIdentity(this.value)" ${element.canEdit ? "" : "disabled"}>
+            <option value="0" ${element.mail.identity ? "" : "selected"}>${_t("Choisir une adresse d'envoi")}</option>
+            ${element.data.identities.map(i => `<option value="${Number(i.id)}" ${i.id === element.mail.identity ? "selected" : ""}>${escapeHTML(i.display_name ? i.display_name + " <" + i.address + ">" : i.address)}</option>`).join("")}
+        </select>` : `
+        <span class="mail-hint">${element.data.can_manage
+            ? _t("Ajoute une adresse d'envoi dans Paramètres du serveur › Adresses d'envoi.")
+            : _t("Aucune adresse d'envoi : demande à un administrateur du serveur d'en ajouter une.")}</span>`}
+    </div>
+    <div class="mail-field mail-to">
+        <span class="mail-label">${_t("À")}</span>
+        <div class="mail-to-body">
+            <div class="mail-modes">
+                <button type="button" class="${element.spec.mode === "database" ? "active" : ""}" onclick="mailBlock('${element.uuid}').setMode('database')" ${element.canEdit ? "" : "disabled"}>${_t("Une base de la page")}</button>
+                <button type="button" class="${element.spec.mode === "list" ? "active" : ""}" onclick="mailBlock('${element.uuid}').setMode('list')" ${element.canEdit ? "" : "disabled"}>${_t("Des adresses")}</button>
+            </div>
+            ${element.spec.mode === "list" ? `
+            <textarea class="mail-list" rows="2" placeholder="${_t("ami@exemple.fr, autre@exemple.fr…")}" oninput="mailBlock('${element.uuid}').typedList(this)" ${element.canEdit ? "" : "disabled"}>${escapeHTML(element.spec.list.join("\n"))}</textarea>` : `
+            <div class="mail-db">
+                <select class="mail-database" onchange="mailBlock('${element.uuid}').setDatabase(this.value)" ${element.canEdit ? "" : "disabled"}>
+                    ${element.databases().some(d => d.uuid === element.spec.database) ? "" : `<option value="" selected>${_t("Choisir une base")}</option>`}
+                    ${element.databases().map(d => `<option value="${escapeHTML(d.uuid)}" ${d.uuid === element.spec.database ? "selected" : ""}>${escapeHTML(d.name)}</option>`).join("")}
+                </select>
+                ${element.view() ? `
+                <label>${_t("Adresse dans")}
+                    <select class="mail-column" onchange="mailBlock('${element.uuid}').setColumn(this.value)" ${element.canEdit ? "" : "disabled"}>
+                        ${element.spec.column ? "" : `<option value="" selected>${_t("Choisir une colonne")}</option>`}
+                        ${element.addressColumns().map(c => `<option value="${Number(c.id)}" ${c.id === element.spec.column ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}
+                    </select>
+                </label>
+                <label>${_t("Seulement si")}
+                    <select class="mail-filter-column" onchange="mailBlock('${element.uuid}').setFilterColumn(this.value)" ${element.canEdit ? "" : "disabled"}>
+                        <option value="">${_t("(toutes les lignes)")}</option>
+                        ${element.view().columns.map(c => `<option value="${Number(c.id)}" ${c.id === element.spec.filter?.column ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}
+                    </select>
+                    ${element.spec.filter ? `${_t("est")} <input class="mail-filter-value" value="${escapeHTML(element.spec.filter.value)}" oninput="mailBlock('${element.uuid}').setFilterValue(this.value)" ${element.canEdit ? "" : "disabled"}/>` : ""}
+                </label>
+                <label class="mail-check">
+                    <input type="checkbox" class="mail-skip-sent" ${element.spec.skip_sent ? "checked" : ""} onchange="mailBlock('${element.uuid}').setRecipients({skip_sent: this.checked})" ${element.canEdit ? "" : "disabled"}/>
+                    ${_t("Ne pas renvoyer aux mêmes personnes")}
+                </label>` : ""}
+            </div>`}
+        </div>
+    </div>
+    <div class="mail-field">
+        <span class="mail-label">${_t("Objet")}</span>
+        <input class="mail-subject" maxlength="300" value="${escapeHTML(element.mail.subject)}" placeholder="${_t("Objet du mail")}" oninput="mailBlock('${element.uuid}').typed('subject', this)" onkeydown="mailBlock('${element.uuid}').varsKey('subject', event)" ${element.canEdit ? "" : "disabled"}/>
+    </div>
+    <div class="mail-field mail-message">
+        <textarea class="mail-body" rows="6" maxlength="20000" placeholder="${escapeHTML(_t("Bonjour {{ROW(\"Prénom\")}}, …"))}" oninput="mailBlock('${element.uuid}').typed('body', this)" onkeydown="mailBlock('${element.uuid}').varsKey('body', event)" ${element.canEdit ? "" : "disabled"}>${escapeHTML(element.mail.body)}</textarea>
+        ${element.canEdit ? `<button type="button" class="mail-var-button" title="${_t("Insérer une variable")}" onmousedown="event.preventDefault()" onclick="mailBlock('${element.uuid}').openVars('body', this.parentElement.querySelector('.mail-body'))">{{ }}</button>` : ""}
+    </div>
+    <div class="mail-vars-slot"></div>
+</div>
+<div class="mail-summary-slot">${fillWith("note-mail-summary", [element])}</div>
+<div class="mail-notice ${element.notice?.error ? "error" : ""}" style="${element.notice ? "" : "display:none"}">${escapeHTML(element.notice?.text || "")}</div>
+<div class="mail-status-slot">${fillWith("note-mail-status", [element])}</div>
+<div class="mail-confirm-slot"></div>
+`}

@@ -3,6 +3,8 @@
 /dist/
 /static/public/*
 /mailing/dkim.txt
+/mailing/identity.key
+/mailing/mail_identities.fernet
 /venv/
 /.venv/
 *_filled

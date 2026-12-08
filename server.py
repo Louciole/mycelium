@@ -23,6 +23,8 @@ from driveManager import DriveManager
 from forumManager import ForumMixin
 from message_helpers import _lookupMessagePlace
 from constants import PATH, USER_STORAGE_QUOTA, SERVER_STORAGE_QUOTA
+import mailer
+import mail_worker
 import permissions
 import ws_handlers
 
@@ -60,7 +62,19 @@ class Mycelium(ForumMixin, Server):
         else:
             print("Running in DEBUG mode: Firebase Admin SDK initialization skipped.")
 
+        # Server mailboxes (routes/mail.py): their passwords are sealed with this key
+        mailer.init_key(os.path.join(PATH, self.config.get("MAILING", "IDENTITY_KEY_PATH", fallback="mailing/mail_identities.fernet")))
+        sender = self.config.get("MAILING", "MAILING_ADDRESS", fallback="")
+        mailer.configure(self.config.getboolean("server", "DEBUG"), sender.rsplit("@", 1)[-1] if "@" in sender else "localhost")
+        # Mail blocks' sends (routes/mail_blocks.py): queued in the DB, sent by this thread
+        mail_worker.start(self)
+
         self.start()
+
+    def onrequest(self, environ, start_response):
+        # Vesta doesn't hand the method to endpoints; mail_unsubscribe needs it (GET asks, POST does)
+        self.request_method = environ.get("REQUEST_METHOD", "GET")
+        return super().onrequest(environ, start_response)
 
     def sendPushNotification(self, uid, data):
         """
@@ -1290,6 +1304,8 @@ import routes.search         # noqa: E402,F401
 import routes.moderation     # noqa: E402,F401
 import routes.roles          # noqa: E402,F401
 import routes.notes_sync     # noqa: E402,F401
+import routes.mail           # noqa: E402,F401
+import routes.mail_blocks    # noqa: E402,F401
 ws_handlers.HANDLERS.update(routes.notes_sync.WS_HANDLERS)
 
 server = Mycelium(path=PATH, configFile="/server.ini")

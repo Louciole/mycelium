@@ -1,0 +1,28 @@
+<div class="mail-confirm-backdrop" onclick="if (event.target === this) mailBlock('${element.uuid}').closeConfirm()">
+    <div class="mail-confirm" role="dialog">
+        <h2>${element.sendLabel(element.confirm.mails.length)}</h2>
+        ${element.confirm.mails.length ? `
+        <div class="mail-preview-nav">
+            <span>${_t("Aperçu")} ${element.confirm.index + 1} / ${element.confirm.mails.length}</span>
+            <button type="button" class="btn mail-prev" onclick="mailBlock('${element.uuid}').showMail(-1)">‹</button>
+            <button type="button" class="btn mail-next" onclick="mailBlock('${element.uuid}').showMail(1)">›</button>
+        </div>
+        <div class="mail-preview">
+            <div><span class="muted">${_t("À")}</span> <b class="mail-preview-to">${escapeHTML(element.confirm.mails[element.confirm.index].to)}</b></div>
+            <div><span class="muted">${_t("Objet")}</span> <b class="mail-preview-subject">${escapeHTML(element.confirm.mails[element.confirm.index].subject)}</b></div>
+            <pre class="mail-preview-body">${escapeHTML(element.confirm.mails[element.confirm.index].body)}</pre>
+        </div>` : ""}
+        ${element.confirm.problems.length ? `
+        <div class="mail-error">
+            <b>${element.confirm.problems.length} ${element.confirm.problems.length === 1 ? _t("mail a une formule sans valeur") : _t("mails ont une formule sans valeur")}</b>
+            ${element.confirm.problems.slice(0, 5).map(m => `<span>${escapeHTML(m.to)} : ${escapeHTML(m.problems[0].raw)} → ${escapeHTML(m.problems[0].value)}</span>`).join("")}
+        </div>` : ""}
+        <p class="muted">${_t("Un lien de désinscription est ajouté en bas de chaque mail.")}${
+            element.confirm.summary.already ? " " + element.confirm.summary.already + " " + (element.confirm.summary.already === 1 ? _t("personne l'a déjà reçu.") : _t("personnes l'ont déjà reçu.")) : ""}${
+            element.confirm.summary.invalid.length ? " " + element.confirm.summary.invalid.length + " " + (element.confirm.summary.invalid.length === 1 ? _t("adresse invalide ignorée.") : _t("adresses invalides ignorées.")) : ""}</p>
+        <div class="mail-dialog-actions">
+            <button type="button" class="btn" onclick="mailBlock('${element.uuid}').closeConfirm()">${_t("Annuler")}</button>
+            <button type="button" class="btn blue mail-confirm-send" onclick="mailBlock('${element.uuid}').confirmSend()" ${element.confirm.problems.length || !element.confirm.mails.length ? "disabled" : ""}>${_t("Envoyer")}</button>
+        </div>
+    </div>
+</div>

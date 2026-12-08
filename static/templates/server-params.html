@@ -5,6 +5,7 @@
       <div class="item ${checkServRights('manage-server') ? 'selected' : ''}" id="server-overview-tab" ${servGate('manage-server')} onclick="goTo('setting-server-content', 'server-main-settings',{'category':'currentSettingTab' ,'event': event})">${_t("Vue d'ensemble")}</div>
       <div class="item ${checkServRights('manage-server') ? '' : 'selected'}" id="server-roles-tab" ${servGate('manage-roles')} onclick="openRolesSettings(event)">${_t("Rôles")}</div>
       <div class="item" id="server-emoji-tab" ${servGate('manage-expressions')} onclick="goTo('setting-server-content', 'server-emoji-settings',{'category':'currentSettingTab','event': event})">${_t("Émojis")}</div>
+      <div class="item" id="server-mail-tab" ${servGate('manage-mail')} onclick="openMailSettings(event)">${_t("Adresses d'envoi")}</div>
       <div class="item">${_t("Lien d'invitation personalisé")}</div>
       <hr>
       <h3>${_t("MODÉRATION")}</h3>

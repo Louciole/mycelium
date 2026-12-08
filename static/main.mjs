@@ -35,6 +35,7 @@ import {} from "/static/forum.mjs"; // Forum channels: posts, tags, layouts
 import {} from "/static/moderation.mjs"; // Kick/ban/timeout, reports, Moderation tab, op panel
 import {} from "/static/roles.mjs"; // Server settings › Roles (list, editor, hierarchy)
 import {channelTypeOf} from "/static/channel-permissions.mjs"; // Channel settings › Permissions (overwrites)
+import {} from "/static/mailIdentities.mjs"; // Server settings › Adresses d'envoi (notes mail blocks)
 import {} from "/static/channel-menu.mjs"; // Right-click menu of a sidebar channel
 import {} from "/static/accounts.mjs"; // Profile menu › Switch Accounts (several accounts on one device)
 // Capacitor bridge — only activates when running inside a native shell

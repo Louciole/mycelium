@@ -16,9 +16,13 @@ from vesta import Server, HTTPError
 import metrics
 
 
+# Blocks with server-side tables of their own, made by ensure_block_resources
+RESOURCE_BLOCKS = ("database", "spreadsheet", "mail")
+
+
 def ensure_block_resources(self, channel, uuid, block_type):
-    """The tables a database or spreadsheet block reads (its note_block row must exist).
-    Created once; called when a block becomes one (routes/notes_sync.py)."""
+    """The tables a database, spreadsheet or mail block reads (its note_block row must
+    exist). Created once; called when a block becomes one (routes/notes_sync.py)."""
     if block_type == "database" and not self.db.getSomething("note_database", uuid, "block_uuid"):
         db_id = self.db.insertDict("note_database", {
             "block_uuid": uuid,
@@ -43,6 +47,10 @@ def ensure_block_resources(self, channel, uuid, block_type):
             "rows": 3,
             "cols": 2
         })
+    elif block_type == "mail":
+        with self.db.pool.connection() as conn:
+            conn.execute("INSERT INTO note_mail (block_uuid, channel) VALUES (%s, %s) ON CONFLICT (block_uuid) DO NOTHING",
+                         (uuid, int(channel)))
 
 
 @Server.expose

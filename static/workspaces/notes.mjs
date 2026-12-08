@@ -20,6 +20,7 @@ import {
     ERRORS,
 } from "./formulaEngine.mjs";
 import {mountDatabase} from "./database.mjs";
+import {mountMailBlock} from "./mailBlock.mjs";
 import {textOffsetToRawOffset, rawOffsetToTextOffset} from "../mentions.mjs";
 import {tableCell, onTablesChanged, readsAny} from "./tables.mjs";
 import {mountSpreadsheet, onSheetChange} from "./spreadsheet.mjs";
@@ -159,7 +160,8 @@ class Editor {
             if (!blockTypes[block.type]?.template) el.contentEditable = readOnly ? 'false' : 'true'
             // Checklists, transport, synapse… have no read-only mode of their own. A file stays
             // open to readers (its image, its link to the drive); note-file-root.html hides the picking
-            else if (!['database', 'spreadsheet', 'file'].includes(block.type)) el.inert = readOnly
+            // A mail block shows each one what they may do (edit-notes, send-mail): get_note_mail
+            else if (!['database', 'spreadsheet', 'file', 'mail'].includes(block.type)) el.inert = readOnly
             // An empty file / image block shows its "add" button to editors only: drawn again
             if (rerenderViews && this._isEmptyMedia(block)) this._mountBlock(block.uuid)
         }
@@ -556,7 +558,7 @@ class Editor {
         const data = event.clipboardData
         if (this.readOnly || !data || data.getData("text/plain")) return
         // Tables and checklists: pasted into their cell / item, as they handle it
-        if (["database", "spreadsheet", "checklist"].includes(this.blocks[blockId]?.type)) return
+        if (["database", "spreadsheet", "checklist", "mail"].includes(this.blocks[blockId]?.type)) return
         const images = [...data.files].filter(file => NOTE_IMAGE_TYPES.includes(file.type))
         if (!images.length) return
         event.preventDefault()
@@ -911,6 +913,8 @@ class Editor {
                 } else if (block.type === "transport") {
                     const containerEl = target.querySelector('.note-transport')
                     if (containerEl) mountTransportBlock(block.uuid, containerEl)
+                } else if (block.type === "mail") {
+                    mountMailBlock(block.uuid, this.channelId, target)
                 }
             }
 
@@ -918,9 +922,9 @@ class Editor {
                 this.saveBlock(blockId)
                 // A file block just made (the "/" menu, "/file"): pick its file right away
                 if (block.type === "file" && !fileLinkIds(block.content)) this.openFilePicker(blockId)
-                // A database / spreadsheet loads its own tables: the server creates them before
-                // the block mounts (and before others receive the type change)
-                if (block.type === "database" || block.type === "spreadsheet") {
+                // A database / spreadsheet / mail loads its own tables: the server creates them
+                // before the block mounts (and before others receive the type change)
+                if (["database", "spreadsheet", "mail"].includes(block.type)) {
                     xhr("note_ensure_block?channel=" + this.channelId + "&uuid=" + block.uuid + "&type=" + block.type,
                         () => { if (target.isConnected) mount() }, "POST", true)
                     return
@@ -1364,6 +1368,7 @@ class Editor {
             { type: "file",        group: basic,    icon: "file",      label: "Fichier du Drive", description: "Un fichier ou une image d'un Drive, affiché dans la page", keywords: ["file", "drive", "image", "video", "pdf"], shortcut: "/file" },
             { type: "database",    group: advanced, icon: "list",      label: "Base de données", description: "Tableau ou galerie de fiches", keywords: ["database", "table", "db"], shortcut: "/database" },
             { type: "spreadsheet", group: advanced, icon: "grid",      label: "Tableur",         description: "Feuille de calcul avec formules", keywords: ["spreadsheet", "sheet"], shortcut: "/sheet" },
+            { type: "mail",        group: advanced, icon: "send",      label: "Mail",            description: "Écrire à une liste ou aux lignes d'une base", keywords: ["mail", "email", "newsletter", "courriel"], shortcut: "/mail" },
             { type: "showcase",    group: advanced, icon: "dashboard", label: "Indicateur",      description: "Mettre en avant une valeur ou une métrique", keywords: ["showcase", "metric"], shortcut: "/showcase" },
             { type: "transport",   group: advanced, icon: "latest",    label: "Transports",      description: "Prochains passages à un arrêt", keywords: ["transport"], shortcut: "/transport" },
             { type: "synapse",     group: advanced, icon: "puzzle",    label: "Synapse",         description: "Composant externe", keywords: ["synapse"], shortcut: "/synapse" },
@@ -1558,8 +1563,9 @@ class Editor {
     /**
      * Choosing a cell: the next click in that table names it in the text (TABLE("uuid").B6). The
      * text keeps its focus and caret meanwhile; Escape or a click elsewhere gives up.
+     * onPick(ref): instead of the text, someone else names it (a mail block's fields).
      */
-    _startCellPick(blockId, trigger, tableId, name) {
+    _startCellPick(blockId, trigger, tableId, name, onPick = null) {
         this._endCellPick()
         const tableRoot = () => document.getElementById("sheet-" + tableId) || document.getElementById("db-" + tableId)
         const root = tableRoot()
@@ -1576,7 +1582,8 @@ class Editor {
             const swallow = (e) => { e.preventDefault(); e.stopPropagation() }
             document.addEventListener("click", swallow, {capture: true, once: true})
             setTimeout(() => document.removeEventListener("click", swallow, {capture: true}), 500)
-            this._replaceTrigger(blockId, trigger, `TABLE("${tableId}").${ref}`)
+            if (onPick) onPick(ref)
+            else this._replaceTrigger(blockId, trigger, `TABLE("${tableId}").${ref}`)
         }
         const onKeyDown = (event) => {
             if (event.key === "Escape") {
@@ -1820,7 +1827,7 @@ class Editor {
             if (list) remountChecklistKeepingCaret(blockId, list)
         } else if (blockTypes[block.type]?.template) {
             // Transport, synapse…: their settings live in the content
-            if (!['database', 'spreadsheet'].includes(block.type)) this._mountBlock(blockId)
+            if (!['database', 'spreadsheet', 'mail'].includes(block.type)) this._mountBlock(blockId)
         } else if (document.activeElement === el) {
             if (caret?.composing) return   // an input method is composing here: compositionend redraws
             el.innerHTML = MDToPreview(block.content)
@@ -2168,6 +2175,8 @@ const blockTypes = {
     "synapse": {template: (block)=>{return getTemplate("synapse-root")}, initiator: "/synapse"},
     "database": {template: (block)=>{return fillWith("database-root", [block])}, initiator: "/database"},
     "spreadsheet": {template: (block)=>{return fillWith("spreadsheet-root", [block])}, initiator: "/sheet"},
+    // Its fields live in note_mail (routes/mail_blocks.py), sends in mail_campaign
+    "mail": {template: (block) => fillWith("note-mail-root", [block]), initiator: "/mail"},
 }
 
 const initiators = [
@@ -2186,6 +2195,7 @@ const initiators = [
     {"type":"synapse", "initiator":"/synapse"},
     {"type":"database", "initiator":"/database"},
     {"type":"spreadsheet", "initiator":"/sheet"},
+    {"type":"mail", "initiator":"/mail"},
 ]
 
 

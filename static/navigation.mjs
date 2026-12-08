@@ -991,7 +991,7 @@ function showAddRole(event){
 window.showAddRole = showAddRole
 
 /** Rights that give access to at least one tab of the server settings. */
-const SERVER_SETTINGS_RIGHTS = ['manage-server', 'manage-roles', 'manage-expressions', 'kick-members', 'ban-members']
+const SERVER_SETTINGS_RIGHTS = ['manage-server', 'manage-roles', 'manage-expressions', 'kick-members', 'ban-members', 'manage-mail']
 
 function canOpenServerSettings(){
     return SERVER_SETTINGS_RIGHTS.some(right => checkServRights(right))
@@ -1011,6 +1011,7 @@ function openServerParams(){
     if (checkServRights('manage-roles')) openRolesSettings()
     else if (checkServRights('kick-members') || checkServRights('ban-members')) openModerationSettings()
     else if (checkServRights('manage-expressions')) goTo('setting-server-content', 'server-emoji-settings')
+    else if (checkServRights('manage-mail')) openMailSettings()
 }
 window.openServerParams = openServerParams
 window.handleHashRoute = handleHashRoute
