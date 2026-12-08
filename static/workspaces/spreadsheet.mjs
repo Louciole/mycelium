@@ -5,9 +5,12 @@ import {
     colIndexToLetter,
     colLetterToIndex,
     expandRange,
+    scanReferences,
 } from "./formulaEngine.mjs";
+import {findTable, readAcross, readsAny, tableChanged, onTablesChanged} from "./tables.mjs";
 
 if (!global.state.spreadsheetViews) global.state.spreadsheetViews = {}
+const SHEET_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i   // a block's id
 if (!global.state.spreadsheetSnapshots) global.state.spreadsheetSnapshots = {}
 if (!global.state.activeSpreadsheetFormulaEditor) global.state.activeSpreadsheetFormulaEditor = null
 if (!global.state.spreadsheetSnapshotTtlMs) global.state.spreadsheetSnapshotTtlMs = 10000
@@ -231,6 +234,7 @@ export function canInsertReferenceAtSelection(text, selectionStart, selectionEnd
     return true
 }
 
+/** The cells a formula ("=…") refers to: {local: Set, external: {uuid: Set}} (formulaEngine.scanReferences). */
 export function parseFormulaReferences(formula, currentBlockUuid = null) {
     const refs = { local: new Set(), external: {} }
     if (!formula || typeof formula !== 'string') return refs
@@ -238,50 +242,13 @@ export function parseFormulaReferences(formula, currentBlockUuid = null) {
     const trimmed = formula.trim()
     if (!trimmed.startsWith('=')) return refs
 
-    const expression = trimmed.slice(1)
-        .replace(/"(?:\\.|[^"\\])*"/g, (match) => {
-            // Keep the string if it looks like a TABLE/DB argument, otherwise remove
-            return match
-        })
-        .replace(/'(?:\\.|[^'\\])*'/g, '')
-
-    // Match qualified refs like TABLE("uuid").A1 or TABLE("uuid").A1:B2
-    const qualifiedRegex = /(?:TABLE|DB)\(\s*(["'])([^"']+)\1\s*\)\s*\.\s*([A-Z]+\d+(?::[A-Z]+\d+)?)/gi
-    let match
-    while ((match = qualifiedRegex.exec(expression)) !== null) {
-        const targetUuid = match[2]
-        const rangeOrCell = match[3]
-        
-        if (targetUuid === currentBlockUuid) {
-            if (rangeOrCell.includes(':')) {
-                for (const r of expandRange(rangeOrCell)) refs.local.add(r)
-            } else {
-                refs.local.add(rangeOrCell)
-            }
-        } else {
-            if (!refs.external[targetUuid]) refs.external[targetUuid] = new Set()
-            if (rangeOrCell.includes(':')) {
-                for (const r of expandRange(rangeOrCell)) refs.external[targetUuid].add(r)
-            } else {
-                refs.external[targetUuid].add(rangeOrCell)
-            }
-        }
+    for (const ref of scanReferences(trimmed.slice(1))) {
+        const cells = ref.to ? expandRange(ref.from + ':' + ref.to) : [ref.from]
+        const target = ref.table && ref.table !== currentBlockUuid
+            ? (refs.external[ref.table] ||= new Set())
+            : refs.local
+        for (const cell of cells) target.add(cell)
     }
-
-    // Remove qualified refs so we can find the local ones safely
-    const localOnlyExpression = expression.replace(
-        /(?:TABLE|DB)\(\s*["'][^"']+["']\s*\)\s*\.\s*[A-Z]+\d+(?::[A-Z]+\d+)?/gi,
-        ''
-    )
-
-    const ranges = localOnlyExpression.match(/[A-Z]+\d+:[A-Z]+\d+/g) || []
-    for (const range of ranges) {
-        for (const ref of expandRange(range)) refs.local.add(ref)
-    }
-
-    const singles = localOnlyExpression.match(/\b[A-Z]+\d+\b/g) || []
-    for (const ref of singles) refs.local.add(ref)
-
     return refs
 }
 
@@ -577,8 +544,14 @@ export class SpreadsheetView {
         state.trail.add(key)
         let result = ''
         try {
+            const database = targetSheet === this.blockUuid || this.convId ? null : findTable(targetSheet, this.channelId)
             if (targetSheet === this.blockUuid) {
                 result = this._resolveLocalCell(normalizedRef, state)
+            } else if (database?.kind === 'database') {
+                // TABLE("database uuid or name").B2: its row 2 in the order it shows
+                result = database.view.database
+                    ? readAcross(database.view.blockUuid, normalizedRef, () => database.view._resolveCellRef(normalizedRef))
+                    : '#REF!'
             } else {
                 // Only use a live view if it has fully loaded (id set by load() callback).
                 // A half-initialized view has empty cells and would give worse results than
@@ -587,6 +560,8 @@ export class SpreadsheetView {
                 const mounted = global.state.spreadsheetViews?.[targetSheet]
                 if (mounted && mounted.id !== undefined) {
                     result = mounted._resolveLocalCell(normalizedRef, state)
+                } else if (!SHEET_UUID.test(targetSheet)) {
+                    result = '#REF!'   // TABLE("Taks"): no table of that name, nothing to fetch
                 } else {
                     result = this._resolveSnapshotCell(targetSheet, normalizedRef, state)
                 }
@@ -666,8 +641,21 @@ export class SpreadsheetView {
                 .some(cell => typeof cell === 'string' && cell.includes(changedUuid))
             if (!hasFormulaRef) return
         }
+        this._evaluateAgain()
+    }
+
+    /** Values changed by what this sheet reads: shown again, and what reads this sheet follows. */
+    _evaluateAgain() {
         this.evaluateAll()
         if (this._viewEl && !this.editingCell) this._viewEl.innerHTML = this.render()
+        tableChanged([this.blockUuid], 'sheet')   // note text reading a sheet that reads another
+    }
+
+    /** Re-evaluate this view if a formula calls a function (`call`: a RegExp) whose data just came (DASHBOARD). */
+    reevaluateIfCalling(call) {
+        if (this.id === undefined) return
+        if (!Object.values(this.cells).some(cell => typeof cell === 'string' && call.test(cell))) return
+        this._evaluateAgain()
     }
 
     /**
@@ -682,6 +670,7 @@ export class SpreadsheetView {
             // Only notify fully-loaded views (id is set after load() completes).
             if (view && view.id !== undefined) view._reevaluateIfReferencing(this.blockUuid)
         }
+        tableChanged([this.blockUuid], 'sheet')   // note text, database formula columns (tables.mjs)
     }
 
     evaluateAll() {
@@ -1600,6 +1589,16 @@ export function onSheetChange({channel, block, change, own}) {
         }
     }
 }
+
+// A database's values changed: the sheets reading it (TABLE("its uuid or name").B2) evaluate again
+onTablesChanged((changed) => {
+    const databases = [...changed].filter(([, kind]) => kind === 'database').map(([id]) => id)
+    if (!databases.length) return
+    for (const view of Object.values(global.state.spreadsheetViews || {})) {
+        if (!view || view.id === undefined || view.convId) continue
+        if (Object.values(view.cells).some(cell => typeof cell === 'string' && readsAny(cell, databases))) view._evaluateAgain()
+    }
+})
 
 export function mountSpreadsheet(blockUuid, channelId, containerEl, convId = null) {
     const view = new SpreadsheetView(blockUuid, channelId, containerEl, convId)

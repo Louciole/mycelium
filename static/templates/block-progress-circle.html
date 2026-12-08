@@ -1,6 +1,6 @@
-<span class="block-progress-circle">
-    ${100*element.data/element.goal}%
-    <span class="progress-circle" style="background: conic-gradient(var(--accent) ${100*element.data/element.goal}%, var(--bg) 0)">
+<span class="block-progress-circle" role="progressbar" aria-valuenow="${element.percent}" aria-valuemin="0" aria-valuemax="100">
+    ${element.text}
+    <span class="progress-circle" style="background: conic-gradient(var(--accent) ${element.filled}%, var(--bg) 0)">
         <span class="inner-circle"></span>
     </span>
 </span>

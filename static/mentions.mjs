@@ -263,7 +263,7 @@ function createPopupForNoteBlock(blockEl) {
 // equivalent offset in the raw markdown source (blockToRawContent).
 // Mention spans contribute their token length to raw but their visible
 // text length to the text offset.
-function textOffsetToRawOffset(el, textOffset) {
+export function textOffsetToRawOffset(el, textOffset) {
     let textSeen = 0
     let rawSeen = 0
 
@@ -277,14 +277,7 @@ function textOffsetToRawOffset(el, textOffset) {
         }
         if (node.nodeType !== Node.ELEMENT_NODE) return false
 
-        const cls = node.classList
-        let token = null
-        if (cls.contains('mention-channel'))       token = `<#${node.dataset.channelId}>`
-        else if (cls.contains('mention-user'))     token = `<@${node.dataset.mentionId}>`
-        else if (cls.contains('mention-role'))     token = `<@&${node.dataset.mentionId}>`
-        else if (cls.contains('mention-everyone')) token = '<@everyone>'
-        else if (cls.contains('mention-here'))     token = '<@here>'
-
+        const token = mentionToken(node)
         if (token !== null) {
             // Cursor inside a mention span → treat as landing at end of raw token
             textSeen += Math.min(node.textContent.length, textOffset - textSeen)
@@ -301,6 +294,50 @@ function textOffsetToRawOffset(el, textOffset) {
         if (walk(child)) break
     }
     return rawSeen
+}
+
+/** The source token a mention span of the preview stands for, or null for any other node. */
+function mentionToken(node) {
+    const cls = node.classList
+    if (cls.contains('mention-channel'))  return `<#${node.dataset.channelId}>`
+    if (cls.contains('mention-user'))     return `<@${node.dataset.mentionId}>`
+    if (cls.contains('mention-role'))     return `<@&${node.dataset.mentionId}>`
+    if (cls.contains('mention-everyone')) return '<@everyone>'
+    if (cls.contains('mention-here'))     return '<@here>'
+    return null
+}
+
+/** textOffsetToRawOffset the other way: where a source offset is in the preview's text. */
+export function rawOffsetToTextOffset(el, rawOffset) {
+    let textSeen = 0
+    let rawSeen = 0
+
+    function walk(node) {
+        if (rawSeen >= rawOffset) return true
+        if (node.nodeType === Node.TEXT_NODE) {
+            const take = Math.min(node.textContent.length, rawOffset - rawSeen)
+            textSeen += take
+            rawSeen += take
+            return rawSeen >= rawOffset
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return false
+        const token = mentionToken(node)
+        if (token !== null) {
+            // An offset inside a mention's token lands after the mention
+            textSeen += node.textContent.length
+            rawSeen += token.length
+            return rawSeen >= rawOffset
+        }
+        for (const child of node.childNodes) {
+            if (walk(child)) return true
+        }
+        return false
+    }
+
+    for (const child of el.childNodes) {
+        if (walk(child)) break
+    }
+    return textSeen
 }
 
 function restoreCursorInBlock(el, caretOffset) {

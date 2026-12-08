@@ -6430,6 +6430,29 @@ input:checked + .slider:before {
     transform: translateY(-100%);
 }
 
+/* {{ menu › "Une cellule de …": the table waits for a click (notes.mjs _startCellPick) */
+.note-cell-pick {
+    position: fixed;
+    left: 50%;
+    bottom: 1.5rem;
+    transform: translateX(-50%);
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 0.55rem 0.9rem;
+    border-radius: 999px;
+    background: var(--bg3);
+    border: 1px solid var(--bg5);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    font-size: 0.88rem;
+    white-space: nowrap;
+}
+.note-cell-pick-hint { color: var(--text2); font-size: 0.78rem; }
+.cell-pick-target { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+.cell-pick-target :is(td[data-ref], td[data-col-id]) { cursor: crosshair; }
+.cell-pick-target :is(td[data-ref], td[data-col-id]):hover { box-shadow: inset 0 0 0 2px var(--accent); }
+
 .slash-menu-group {
     padding: 8px 8px 4px;
     font-size: 0.72rem;

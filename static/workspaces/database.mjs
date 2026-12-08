@@ -13,6 +13,7 @@ import {
     colIndexToLetter,
     colLetterToIndex,
 } from "./formulaEngine.mjs";
+import {findTable, readAcross, readsAny, tableChanged, onTablesChanged} from "./tables.mjs";
 
 // ─── Global registry (follows global.state convention) ────────────────
 
@@ -147,15 +148,50 @@ export class DatabaseView {
         const colIdx = colLetterToIndex(match[1])
         const rowNum = parseInt(match[2]) - 1
 
-        if (dbName) {
+        if (dbName && dbName !== this.blockUuid && dbName !== this.database?.name) {
+            // TABLE("…").B2: a sheet or a database of the note, mounted
+            const table = findTable(dbName, this.channelId)
+            if (table?.kind === 'sheet') {
+                return table.view.id === undefined ? '#REF!'
+                    : readAcross(table.view.blockUuid, cellRef, () => table.view._resolveCell(cellRef))
+            }
+            if (table?.view.database) {
+                return readAcross(table.view.blockUuid, cellRef, () => table.view._resolveCellRef(cellRef))
+            }
             return this._crossDbResolve(dbName, colIdx, rowNum)
         }
 
         if (colIdx >= this.columns.length) return ''
-        const rows = this._getSortedRows()
+        const memo = this._memo()
+        const rows = memo.rows || (memo.rows = this._getSortedRows())
         if (rowNum >= rows.length) return ''
+        return this._cellValue(rows[rowNum].id, this.columns[colIdx])
+    }
 
-        return (this.cells[String(rows[rowNum].id)] || {})[String(this.columns[colIdx].id)] || ''
+    /**
+     * What this task computed already: formula values by row and column, the rows in their order.
+     * Formula columns read each other (ROW) and cells by place: without it, a chain of columns
+     * reading the one before twice costs 2^n. Gone at the end of the task, and on any change.
+     */
+    _memo() {
+        if (!this._evalMemo) {
+            const memo = this._evalMemo = {values: new Map(), rows: null}
+            queueMicrotask(() => { if (this._evalMemo === memo) this._evalMemo = null })
+        }
+        return this._evalMemo
+    }
+
+    /** A row's value in a column: a formula column's is computed for that row. */
+    _cellValue(rowId, col) {
+        if (col.type === 'formula') return this._evalFormula(col, rowId)
+        return (this.cells[String(rowId)] || {})[String(col.id)] || ''
+    }
+
+    /** ROW("Name") in a formula column: the column of that name (case ignored if no exact match). */
+    _rowValue(rowId, name) {
+        const col = this.columns.find(c => c.name === name)
+            || this.columns.find(c => String(c.name).toLowerCase() === String(name).toLowerCase())
+        return col ? this._cellValue(rowId, col) : '#REF!'
     }
 
     _crossDbResolve(dbName, colIdx, rowNum) {
@@ -204,6 +240,7 @@ export class DatabaseView {
 
     render() {
         if (!this.database) return
+        this._evalMemo = null   // drawn after a change: computed anew
 
         const viewData = {
             blockUuid: this.blockUuid,
@@ -226,6 +263,8 @@ export class DatabaseView {
         }
 
         this.containerEl.innerHTML = html
+        // Drawn after each change (load, edit, metric data): what reads it follows (tables.mjs)
+        tableChanged([this.blockUuid, this.database.name], 'database')
     }
 
     _renderTable() {
@@ -286,7 +325,7 @@ export class DatabaseView {
                 .filter(c => c !== titleCol && (rowCells[String(c.id)] || ''))
                 .map(c => ({
                     label: c.name,
-                    value: this._displayValue(c, rowCells[String(c.id)] || '')
+                    value: this._displayValue(c, rowCells[String(c.id)] || '', row.id)
                 }))
 
             return { id: row.id, title, coverUrl, fields, blockUuid: this.blockUuid }
@@ -308,7 +347,7 @@ export class DatabaseView {
 
         // Computed / read-only databases: show static values, no inputs.
         if (this._readOnly()) {
-            return '<span class="cell-static">' + this._esc(this._displayValue(col, rawValue)) + '</span>'
+            return '<span class="cell-static">' + this._esc(this._displayValue(col, rawValue, rowId)) + '</span>'
         }
 
         switch (col.type) {
@@ -348,7 +387,7 @@ export class DatabaseView {
             }
 
             case 'formula': {
-                const result = this._evalFormula(col)
+                const result = this._evalFormula(col, rowId)
                 const expr = col.options.formula || ''
                 return '<span class="cell-formula" title="' + this._esc(expr) + '">' + this._esc(String(result)) + '</span>'
             }
@@ -359,7 +398,7 @@ export class DatabaseView {
         }
     }
 
-    _displayValue(col, rawValue) {
+    _displayValue(col, rawValue, rowId = null) {
         switch (col.type) {
             case 'checkbox': return rawValue === 'true' ? '✓' : '✗'
             case 'relation': {
@@ -367,23 +406,44 @@ export class DatabaseView {
                 if (!targetDbId || !rawValue) return rawValue || ''
                 return this._fetchRelationDisplay(targetDbId, rawValue)
             }
-            case 'formula': return String(this._evalFormula(col))
+            case 'formula': return String(this._evalFormula(col, rowId))
             default: return rawValue
         }
     }
 
-    _evalFormula(col) {
+    /** A formula column's value in a row (`rowId`: what ROW("Column") reads; none: #REF!). */
+    _evalFormula(col, rowId = null) {
         const formula = col.options.formula || ''
         if (!formula) return ''
 
         const expr = formula.startsWith('=') || formula.startsWith('{{') ? formula : '=' + formula
+        const row = rowId === null ? null : (name) => this._rowValue(rowId, name)
 
-        try {
-            return evaluateFormula(expr, (ref, dbName) => this._resolveCellRef(ref, dbName))
-        } catch (e) {
-            console.error("Formula error:", e)
-            return '#ERROR'
-        }
+        const key = rowId + ':' + col.id
+        const values = this._memo().values
+        if (values.has(key)) return values.get(key)
+        // A column reading itself (ROW("Total") in Total), through others or through another table
+        const value = readAcross(this.blockUuid, key, () => {
+            try {
+                return evaluateFormula(expr, (ref, dbName) => this._resolveCellRef(ref, dbName), row)
+            } catch (e) {
+                console.error("Formula error:", e)
+                return '#ERROR'
+            }
+        })
+        values.set(key, value)
+        return value
+    }
+
+    /** A formula column calls a function (`call`: a RegExp) whose data just came (DASHBOARD): draw again. */
+    reevaluateIfCalling(call) {
+        if (this.columns.some(c => c.type === 'formula' && call.test(c.options.formula || ''))) this._renderIfIdle()
+    }
+
+    /** render(), unless something in the table is being typed in (drawn again on its change). */
+    _renderIfIdle() {
+        if (this.containerEl.contains(document.activeElement)) return
+        this.render()
     }
 
     // ─── Column Menu ──────────────────────────────────────────────────
@@ -814,6 +874,7 @@ export class DatabaseView {
     }
 
     onCellEdit(rowId, colId, value) {
+        this._evalMemo = null
         if (!this.cells[String(rowId)]) this.cells[String(rowId)] = {}
         this.cells[String(rowId)][String(colId)] = value
 
@@ -893,6 +954,17 @@ export class DatabaseView {
         return {text:'Aa', number:'#', checkbox:'☑', date:'📅', select:'▾', relation:'🔗', formula:'ƒ'}[type] || '?'
     }
 }
+
+// A sheet's values changed: the databases whose formula columns read it draw again. Not on another
+// database's change: two databases reading each other would draw each other forever.
+onTablesChanged((changed) => {
+    const sheets = [...changed].filter(([, kind]) => kind === 'sheet').map(([id]) => id)
+    if (!sheets.length) return
+    for (const view of Object.values(global.state.databaseViews || {})) {
+        if (!view?.database) continue
+        if (view.columns.some(c => c.type === 'formula' && readsAny(c.options.formula, sheets))) view._renderIfIdle()
+    }
+})
 
 /**
  * Create and mount a DatabaseView for a note block.

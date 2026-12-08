@@ -9,9 +9,19 @@ import {keyBetween, MAX_KEY_LENGTH} from "../crdt/keys.mjs"
 import {MAX_INDENT} from "../crdt/doc.mjs";
 import {
     registerFunction,
-    evaluateText
+    functionNames,
+    colIndexToLetter,
+    scanTemplate,
+    evaluateHole,
+    toDisplay,
+    FormulaError,
+    PendingValue,
+    RichValue,
+    ERRORS,
 } from "./formulaEngine.mjs";
 import {mountDatabase} from "./database.mjs";
+import {textOffsetToRawOffset, rawOffsetToTextOffset} from "../mentions.mjs";
+import {tableCell, onTablesChanged, readsAny} from "./tables.mjs";
 import {mountSpreadsheet, onSheetChange} from "./spreadsheet.mjs";
 import {mountTransportBlock} from "./transport.mjs";
 import {orderServDirs} from "../crud.mjs";
@@ -93,6 +103,7 @@ class Editor {
         this._offChange?.()
         this._offBefore?.()
         this.presence?.destroy()
+        this._endCellPick()
         this.sync.leave()
         global.state.noteFilePicker = null   // its page is gone (its Subscribe with it)
     }
@@ -813,7 +824,9 @@ class Editor {
         if (typeof window.mentionNoteOnInput === 'function') window.mentionNoteOnInput(blockId, event)
 
         if (block.type === "text") {
-            const text = event.currentTarget.innerText
+            // The source, not what shows: a channel mention shows as "#general", and its "#" would
+            // read as a heading's initiator (the mention lost to its name)
+            const text = blockToRawContent(event.currentTarget)
             if (text.startsWith('/')) {
                 this._showSlashMenu(blockId, event.currentTarget, text.slice(1))
             } else if (/^#{1,6}$/.test(text)) {
@@ -844,7 +857,7 @@ class Editor {
                     event.currentTarget.setAttribute("data-placeholder", this.placeholderFor(block.type))
                 }
                 event.currentTarget.classList.add("note-"+block.type)
-                event.currentTarget.innerText = block.content
+                event.currentTarget.innerHTML = MDToPreview(block.content)   // its mentions as mentions
                 this.putCursorToEnd(event.currentTarget)
             }else{
                 const cursorPosition = this.saveCursorPosition(event.currentTarget);
@@ -863,6 +876,7 @@ class Editor {
             block.content = ""
             event.currentTarget.innerText = ""
         }
+        if (!(block.type === "text" && event.currentTarget.innerText.startsWith('/'))) this._updateFormulaMenu(blockId, event.currentTarget)
         // Every keystroke is sent (noteSync batches them): others see it as it is typed
         this.saveBlock(blockId)
         this.presence?.refresh()
@@ -941,6 +955,8 @@ class Editor {
                 return
             }
             if (event.key === 'Escape') {
+                // A {{ menu put away stays away for these braces
+                if (menu.kind === "formula") this._formulaDismissed = {blockId, start: menu.trigger.start}
                 this._hideSlashMenu()
                 return
             }
@@ -1431,7 +1447,179 @@ class Editor {
         setElement('global.state.slashMenu', { visible: false, items: [] })
     }
 
+    // ── The {{ menu: a value in the text (a cell of the page, a formula) ──────────
+
+    /** The "{{" being typed before the caret: {start, end, query} in the block's source, or null. */
+    _formulaTrigger(el, block) {
+        if (!TEXT_KINDS.includes(block?.type) || document.activeElement !== el) return null
+        const shown = this.saveCursorPosition(el)
+        if (shown === null || !window.getSelection().isCollapsed) return null
+        // The preview shows a mention by its name: the caret's place in the source differs
+        const caret = textOffsetToRawOffset(el, shown)
+        const before = (block.content || "").slice(0, caret)
+        const match = /\{\{([\p{L}\p{N} _]*)$/u.exec(before)
+        if (!match || before[match.index - 1] === "\\") return null
+        return {start: match.index, end: caret, query: match[1]}
+    }
+
+    /** The note's sheets and databases, in reading order: what a {{ can show a cell of. */
+    _pageTables() {
+        let sheets = 0
+        return [...document.querySelectorAll('#note-editor .block[data-block-id]')]
+            .map(el => this.blocks[el.dataset.blockId])
+            .filter(block => block?.type === "spreadsheet" || block?.type === "database")
+            .map(block => block.type === "spreadsheet"
+                ? {uuid: block.uuid, kind: "sheet", name: _t("Tableur") + " " + (++sheets)}
+                : {uuid: block.uuid, kind: "database", name: global.state.databaseViews?.[block.uuid]?.database?.name || _t("Base de données")})
+    }
+
+    _formulaMenuItems(query) {
+        const fold = (text) => String(text).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+        const q = fold(query.trim())
+        const page = _t("Ailleurs dans la page"), formula = _t("Formule")
+        const items = this._pageTables()
+            .filter(table => !q || fold(table.name).split(/\s+/).some(word => word.startsWith(q)) || fold(table.name).startsWith(q))
+            .map(table => ({
+                type: "cell:" + table.uuid, group: page, icon: table.kind === "sheet" ? "grid" : "list",
+                // The label is HTML (slash-menu-item): a database's name is anyone's text
+                label: _t("Une cellule de") + " « " + escapeHTML(table.name) + " »",
+                description: table.kind === "sheet" ? _t("Tableur") : _t("Base de données"),
+                tableName: table.name,
+            }))
+        if (q) {
+            const upper = query.trim().toUpperCase()
+            for (const name of functionNames().filter(n => n.startsWith(upper) && n !== "ROW").slice(0, 5)) {
+                items.push({type: "fn:" + name, group: formula, glyph: "ƒ", label: name + "(…)", description: _t("Fonction")})
+            }
+        }
+        items.push({type: "write", group: formula, glyph: "ƒ", label: _t("Écrire une formule"), description: "SUM, IF, CONCAT, PROGRESS…"})
+        // Already translated, the table names are already HTML (slash-menu-item.html)
+        return items.map(item => ({...item, raw: true}))
+    }
+
+    /** After each input: the {{ menu follows what is typed after the braces. */
+    _updateFormulaMenu(blockId, el) {
+        const menu = global.state.slashMenu
+        let trigger = this._formulaTrigger(el, this.blocks[blockId])
+        if (!trigger) this._formulaDismissed = null   // those braces are gone: new ones open the menu again
+        const dismissed = this._formulaDismissed
+        if (trigger && dismissed?.blockId === blockId && dismissed.start === trigger.start) trigger = null
+        if (!trigger) {
+            if (menu?.visible && menu.kind === "formula") this._hideSlashMenu()
+            return
+        }
+        const items = this._formulaMenuItems(trigger.query)
+        const selectedIndex = menu?.visible && menu.kind === "formula" ? Math.min(menu.selectedIndex, items.length - 1) : 0
+        setElement('global.state.slashMenu', {
+            visible: true,
+            kind: "formula",
+            blockId,
+            trigger,
+            query: trigger.query,
+            selectedIndex,
+            items: this._withIndexes(items),
+            ...this._menuPlacement(el),
+        })
+    }
+
+    /** "{{query" (trigger) of a block becomes "{{inside}}", the caret `caretAt` characters into it. */
+    _replaceTrigger(blockId, trigger, inside, caretAt = inside.length + 4) {
+        const block = this.blocks[blockId]
+        const el = document.querySelector(`#note-editor .block[data-block-id="${blockId}"] > .content`)
+        const content = block?.content || ""
+        if (!el || content.slice(trigger.start, trigger.start + 2) !== "{{") return false   // the text moved meanwhile
+        const after = content.slice(trigger.end)
+        const closed = after.startsWith("}}")
+        this.sync.undo.stopCapturing()
+        block.content = content.slice(0, trigger.start) + "{{" + inside + (closed ? "" : "}}") + after
+        this.saveBlock(blockId)
+        this.sync.undo.stopCapturing()
+        if (document.activeElement !== el) el.focus()
+        el.innerHTML = MDToPreview(block.content)
+        this.restoreCursorPosition(el, rawOffsetToTextOffset(el, trigger.start + Math.min(caretAt, inside.length + 4)))
+        return true
+    }
+
+    _selectFormulaItem(type) {
+        const {blockId, trigger, items} = global.state.slashMenu
+        this._hideSlashMenu()
+        this._formulaDismissed = {blockId, start: trigger.start}   // what follows is the formula
+        if (type === "write") return this._replaceTrigger(blockId, trigger, trigger.query, 2 + trigger.query.length)
+        if (type.startsWith("fn:")) {
+            const name = type.slice(3)
+            return this._replaceTrigger(blockId, trigger, name + "()", 2 + name.length + 1)   // in its parentheses
+        }
+        if (type.startsWith("cell:")) {
+            const item = items.find(i => i.type === type)
+            this._startCellPick(blockId, trigger, type.slice(5), item?.tableName || "")
+        }
+    }
+
+    /**
+     * Choosing a cell: the next click in that table names it in the text (TABLE("uuid").B6). The
+     * text keeps its focus and caret meanwhile; Escape or a click elsewhere gives up.
+     */
+    _startCellPick(blockId, trigger, tableId, name) {
+        this._endCellPick()
+        const tableRoot = () => document.getElementById("sheet-" + tableId) || document.getElementById("db-" + tableId)
+        const root = tableRoot()
+        if (!root) return
+        const onMouseDown = (event) => {
+            if (event.target.closest?.(".note-cell-pick")) return
+            const current = tableRoot()   // drawn again meanwhile (a move, a remote change)
+            const ref = event.button === 0 && current?.contains(event.target) ? this._cellRefAt(event.target, tableId) : null
+            this._endCellPick()
+            if (!ref) return   // elsewhere: the click does what it does
+            // The cell does not take it (no editing, no selection): it is only named
+            event.preventDefault()
+            event.stopPropagation()
+            const swallow = (e) => { e.preventDefault(); e.stopPropagation() }
+            document.addEventListener("click", swallow, {capture: true, once: true})
+            setTimeout(() => document.removeEventListener("click", swallow, {capture: true}), 500)
+            this._replaceTrigger(blockId, trigger, `TABLE("${tableId}").${ref}`)
+        }
+        const onKeyDown = (event) => {
+            if (event.key === "Escape") {
+                event.preventDefault()
+                event.stopPropagation()
+                this._endCellPick()
+            } else if (event.key.length === 1 || ["Backspace", "Delete", "Enter", "Tab"].includes(event.key)) {
+                this._endCellPick()   // the text changes: the braces may move, choosing stops
+            }
+        }
+        document.addEventListener("mousedown", onMouseDown, {capture: true})
+        document.addEventListener("keydown", onKeyDown, {capture: true})
+        root.classList.add("cell-pick-target")
+        root.scrollIntoView({block: "nearest", behavior: "smooth"})
+        this._cellPick = {root, onMouseDown, onKeyDown}
+        setElement('global.state.cellPick', {name})
+    }
+
+    _endCellPick() {
+        const pick = this._cellPick
+        if (!pick) return
+        this._cellPick = null
+        document.removeEventListener("mousedown", pick.onMouseDown, {capture: true})
+        document.removeEventListener("keydown", pick.onKeyDown, {capture: true})
+        pick.root.classList.remove("cell-pick-target")
+        setElement('global.state.cellPick', null)
+    }
+
+    /** The A1 name of the cell under `target` in a table, as its formulas name it. */
+    _cellRefAt(target, tableId) {
+        const sheetCell = target.closest?.("td[data-ref]")
+        if (sheetCell) return sheetCell.dataset.ref
+        const td = target.closest?.("td[data-col-id]")
+        const view = global.state.databaseViews?.[tableId]
+        const rowId = td?.closest("tr[data-row-id]")?.dataset.rowId
+        if (!td || !view || !rowId) return null
+        const col = view.columns.findIndex(c => String(c.id) === td.dataset.colId)
+        const row = view._getSortedRows().findIndex(r => String(r.id) === rowId)
+        return col < 0 || row < 0 ? null : colIndexToLetter(col) + (row + 1)
+    }
+
     _selectSlashItem(type) {
+        if (global.state.slashMenu?.kind === "formula") return this._selectFormulaItem(type)
         const blockId = global.state.slashMenu?.blockId
         const block = this.blocks[blockId]
         const el = document.querySelector(`[data-block-id="${blockId}"] .content`)
@@ -2123,53 +2311,179 @@ const render_equiv = {
 
 /**
  * How many characters a block's markdown shows once rendered (syntax hidden, mentions as
- * names): live cursors place a caret given in the source (notePresence.mjs). Formulas
- * are not evaluated here.
+ * names, formulas as their values): live cursors place a caret given in the source
+ * (notePresence.mjs).
  */
 function renderedLength(raw) {
-    const engine = new ChatMarkdown()
     const template = document.createElement('template')   // inert: nothing in it loads or runs
-    template.innerHTML = engine.render(engine.tokenize(forDisplay(raw)), render_equiv)
+    template.innerHTML = MDToRender(raw)
     return template.content.textContent.length
 }
 
-function MDToRender(text){
-    //rendering MD
-    const engine = new ChatMarkdown()
-    const tokens = engine.tokenize(forDisplay(text))
-    const rendered = engine.render(tokens, render_equiv)
+// A {{…}} of note text while the markdown renders: private-use characters, which no markdown
+// syntax reads, around a mark drawn for this render and the hole's index. The mark keeps text
+// the markdown writes itself (a member's name in a mention) from passing for a hole.
+const HOLE_OPEN = String.fromCharCode(0xE000), HOLE_CLOSE = String.fromCharCode(0xE001)
+const withoutHoleChars = (text) => text.split(HOLE_OPEN).join("").split(HOLE_CLOSE).join("")
 
-    //evaluating functions
-    return evaluateText(rendered)
+/**
+ * A text block's display: its {{…}} are formulas (the grammar of a sheet's "=…"), evaluated
+ * before the markdown so that "*", "<" and quotes in them stay theirs. One that is not a formula,
+ * a lone name ("{{ name }}") or one in code stays as it is typed; "\{{" is a "{{" opening nothing.
+ */
+function MDToRender(text){
+    const holes = []
+    const mark = Math.random().toString(36).slice(2, 10)
+    const source = scanTemplate(String(text ?? ""), {escapes: true}).map(part => {
+        if (typeof part === "string") return withoutHoleChars(part)
+        holes.push(part)
+        return HOLE_OPEN + mark + (holes.length - 1) + HOLE_CLOSE
+    }).join("")
+
+    const engine = new ChatMarkdown()
+    const rendered = engine.render(engine.tokenize(forDisplay(source)), render_equiv)
+    return holes.length ? fillHoles(rendered, holes, new RegExp(HOLE_OPEN + mark + "([0-9]+)" + HOLE_CLOSE, "g")) : rendered
 }
 window.MDToRender = MDToRender
 window.MDToPreview = MDToPreview
 window.blockToRawContent = blockToRawContent
 
-function func_dashboard(dashboardName){
-    const onload = function(){
-    }
-
-    const request = xhr("get_dashboard?server_id="+global.state.currentServer.id+"&service_id="+dashboardName, onload, "GET", false)
-
-    if (request.status !== 200) {
-        return "ERROR loading dashboard: "+request.status
-    }
-
-    const json = JSON.parse(request.responseText)
-    return json.users.count
+// What a {{…}} of note text reaches: the note's tables (TABLE("uuid or name").B6), no cell of
+// its own ("{{B6}}" stays text), no row. Bare names are text, as note text always wrote them
+// (DASHBOARD(users)).
+const NOTE_TEXT_CONTEXT = {
+    cell: (ref, table) => (table === null ? new FormulaError(ERRORS.REF) : tableCell(table, ref)),
+    bareNamesAsText: true,
+    ownCells: false,
 }
 
-function func_progress(data, goal, type="linear"){
-    if (type === "linear") {
-        return fillWith("block-progress-line", [{data: data, goal: goal}])
-    }else if (type === "circular") {
-        return fillWith("block-progress-circle", [{data: data, goal: goal}])
+/** The rendered markdown with its holes (`hole`: their RegExp) replaced by their values. */
+function fillHoles(html, holes, hole) {
+    const template = document.createElement('template')   // inert: nothing in it loads or runs
+    template.innerHTML = html
+    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+    const texts = []
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (node.data.includes(HOLE_OPEN)) texts.push(node)
+        } else {
+            // In a link's address a {{…}} stays as it is typed, encoded; in any other attribute (a
+            // mention's id, its onclick…) it is no formula and goes: its text could close a quote
+            for (const attr of [...node.attributes]) {
+                if (!attr.value.includes(HOLE_OPEN)) continue
+                attr.value = withoutHoleChars(attr.value.replace(hole,
+                    (m, i) => (attr.name === "href" ? encodeURIComponent(holes[i]?.raw ?? "") : "")))
+            }
+        }
     }
-
-    return "Unknown progress type '"+type+"'"
+    for (const node of texts) {
+        const inCode = !!node.parentElement?.closest("code")
+        const fragment = document.createDocumentFragment()
+        let at = 0
+        for (const match of node.data.matchAll(hole)) {
+            fragment.append(withoutHoleChars(node.data.slice(at, match.index)))
+            const part = holes[match[1]]
+            const value = part && !inCode ? evaluateHole(part.expr, NOTE_TEXT_CONTEXT) : null
+            fragment.append(value === null ? (part?.raw ?? "") : formulaValueNode(value))
+            at = match.index + match[0].length
+        }
+        fragment.append(withoutHoleChars(node.data.slice(at)))
+        node.replaceWith(fragment)
+    }
+    return template.innerHTML
 }
 
-// Register app-specific functions into the shared formula engine
+/** A formula's value in note text: PROGRESS draws its bar, the rest is its text. */
+function formulaValueNode(value) {
+    if (value instanceof RichValue && value.kind === 'progress') {
+        const template = document.createElement('template')
+        const name = value.data.shape === 'circular' ? 'block-progress-circle' : 'block-progress-line'
+        template.innerHTML = fillWith(name, [{text: value.text, percent: value.data.percent, filled: value.data.filled}])
+        return template.content
+    }
+    return document.createTextNode(toDisplay(value))
+}
+
+// DASHBOARD(service, figure = "users"): a figure of a dashboard service (get_dashboard, op
+// servers). Fetched in the background: "…" until it comes, then the text blocks and sheets that
+// call DASHBOARD are drawn again. An answer is kept DASHBOARD_TTL; past that, the old one is
+// shown while it is fetched again.
+const DASHBOARD_TTL = 60 * 1000
+const DASHBOARD_MAX = 20   // services of this tab's formulas
+const dashboards = new Map()   // "server:service" → {at, loading, board, error}
+
+function func_dashboard(service, figure = "users") {
+    const server = global.state.currentServer?.id
+    if (!server || !service) return new FormulaError(ERRORS.REF)
+    const key = server + ":" + service
+    const entry = dashboards.get(key)
+    // A formula may name its service from cells (one per row…): a few per tab, not one request each
+    if (!entry && dashboards.size >= DASHBOARD_MAX) return new FormulaError(ERRORS.NA)
+    if (!entry || (!entry.loading && Date.now() - entry.at > DASHBOARD_TTL)) loadDashboard(key, server, String(service))
+    if (!entry || !entry.at) return new PendingValue()
+    if (entry.error) return new FormulaError(entry.error)
+    let value = entry.board?.[String(figure)]
+    // A count comes as {"count": 12}
+    if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1) {
+        value = Object.values(value)[0]
+    }
+    if (value === undefined) return new FormulaError(ERRORS.REF)
+    return value !== null && typeof value === "object" ? new FormulaError(ERRORS.VALUE) : value
+}
+
+async function loadDashboard(key, server, service) {
+    const entry = dashboards.get(key) || {at: 0}
+    entry.loading = true
+    dashboards.set(key, entry)
+    try {
+        const response = await fetch("/get_dashboard?server_id=" + encodeURIComponent(server)
+            + "&service_id=" + encodeURIComponent(service), {credentials: "same-origin"})
+        if (response.ok) {
+            entry.board = await response.json()
+            entry.error = null
+        } else {
+            entry.error = [403, 404].includes(response.status) ? ERRORS.REF : ERRORS.NA
+        }
+    } catch (_) {
+        entry.error = ERRORS.NA
+    }
+    entry.loading = false
+    entry.at = Date.now()
+    // Answers coming together: one redraw for all of them
+    if (!dashboardRedraw) {
+        dashboardRedraw = true
+        setTimeout(() => {
+            dashboardRedraw = false
+            redrawFormulasCalling("DASHBOARD")
+        }, 50)
+    }
+}
+let dashboardRedraw = false
+
+/** Draw again what calls this function: the open note's text blocks, sheets and databases. */
+function redrawFormulasCalling(name) {
+    const call = new RegExp("\\b" + name + "\\s*\\(", "i")
+    redrawTextBlocks((content) => call.test(content))
+    for (const view of Object.values(global.state.spreadsheetViews || {})) view?.reevaluateIfCalling?.(call)
+    for (const view of Object.values(global.state.databaseViews || {})) view?.reevaluateIfCalling?.(call)
+}
+
+/**
+ * Draw again the open note's text blocks with a {{…}} whose content passes `reads`. Not the one
+ * being typed in: it shows its source, and is drawn on blur.
+ */
+function redrawTextBlocks(reads) {
+    const editor = global.state.noteEditor
+    for (const [blockId, block] of Object.entries(editor?.blocks || {})) {
+        const content = block.content || ""
+        if (blockTypes[block.type]?.template || !content.includes("{{") || !reads(content)) continue
+        const el = document.querySelector(`#note-editor .block[data-block-id="${blockId}"] > .content`)
+        if (el && document.activeElement !== el) editor._redrawBlock(blockId)
+    }
+}
+
+// A sheet or a database of the note changed: the text reading it follows
+onTablesChanged((changed) => redrawTextBlocks((content) => readsAny(content, changed.keys())))
+
+// App functions in the shared formula engine (PROGRESS is the engine's own)
 registerFunction('DASHBOARD', func_dashboard)
-registerFunction('PROGRESS', func_progress)

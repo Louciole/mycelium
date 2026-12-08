@@ -1,7 +1,7 @@
-<span class="block-progress-line">
-    ${100*element.data/element.goal}%
+<span class="block-progress-line" role="progressbar" aria-valuenow="${element.percent}" aria-valuemin="0" aria-valuemax="100">
+    ${element.text}
     <span class="progress-bar">
-        <span style="background:var(--accent); height:100%;width:${100*element.data/element.goal}%"></span>
-        <span style="background:var(--bg); height:100%; width:${100 - (100*element.data/element.goal)}%"></span>
+        <span style="background:var(--accent); height:100%; width:${element.filled}%"></span>
+        <span style="background:var(--bg); height:100%; width:${100 - element.filled}%"></span>
     </span>
 </span>

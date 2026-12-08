@@ -120,6 +120,40 @@ test.describe('Notes - page editor', () => {
         await expect(el).toContainText('<b>x</b>');
     });
 
+    test('a block starting with a channel mention keeps it when typed in; "#" alone still makes a heading', async ({ page }) => {
+        const { channelId } = await openFreshNote(page, 'e2enotemention');
+        const uuid = await getFirstBlockOfType(page, channelId, 'text');
+        const el = page.locator(`[data-block-id="${uuid}"] .content`);
+        const block = () => page.evaluate(([id, u]) => window.global.notes[id].blocks[u], [channelId, uuid]);
+
+        // A channel of the server ("#name") and one this tab does not know ("#unknown-channel")
+        for (const mention of [`<#${channelId}>`, '<#999999999>']) {
+            await page.evaluate(([u, text]) => {
+                const editor = window.global.state.noteEditor;
+                editor.blocks[u].content = text;
+                editor.saveBlock(u);
+                editor._redrawBlock(u);
+            }, [uuid, `${mention} voir`]);
+            await el.click();
+            await page.keyboard.press('End');
+            await page.keyboard.type(' x');
+            await expect.poll(async () => (await block()).content).toBe(`${mention} voir x`);
+            expect((await block()).type).toBe('text');
+            await expect(el.locator('.mention-channel')).toHaveCount(1);
+        }
+
+        // Typed at the start, "#" is still the heading's initiator
+        await page.evaluate((u) => {
+            const editor = window.global.state.noteEditor;
+            editor.blocks[u].content = '';
+            editor._redrawBlock(u);
+        }, uuid);
+        await el.click();
+        await page.keyboard.type('#Titre');
+        await expect.poll(async () => (await block()).type).toBe('heading1');
+        expect((await block()).content).toBe('Titre');
+    });
+
     test('the block handle menu turns a block into a heading, duplicates and deletes it', async ({ page }) => {
         const { channelId } = await openFreshNote(page, 'e2enotemenu');
         const first = await getFirstBlockOfType(page, channelId, 'text');
