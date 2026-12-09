@@ -6,7 +6,16 @@ import { CREATED_SERVERS_FILE } from './cleanupHelpers.mjs';
 async function login(email) {
     const res = await fetch(`${SERVER_URL}/login?email=${encodeURIComponent(email)}&password=${encodeURIComponent(TEST_PASSWORD)}`, { method: 'POST' });
     if (!res.ok || (await res.text()).trim() !== 'ok') return null;
-    return res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    return setCookies(res.headers).map((c) => c.split(';')[0]).join('; ');
+}
+
+/** The Set-Cookie headers of a response. Headers.getSetCookie() is missing on Node 18 (CI's
+ *  Debian package): there, get() joins them with ", ", split at a comma that starts a new
+ *  `name=` (not one inside an `Expires=Wed, 09 Dec…` date). */
+function setCookies(headers) {
+    if (typeof headers.getSetCookie === 'function') return headers.getSetCookie();
+    const joined = headers.get('set-cookie');
+    return joined ? joined.split(/,(?=\s*[^;,=\s]+=)/).map((c) => c.trim()) : [];
 }
 
 /** Deletes the servers recorded by cleanupHelpers.recordCreatedServer during the run. */

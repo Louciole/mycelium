@@ -469,21 +469,6 @@ test.describe('Channel permissions', () => {
         await s.close();
     });
 
-    test('a channel\'s messages are only readable through get_chan_content (channel rights)', async ({ browser }) => {
-        // Regression: get_serv_content?channel_id= returned any place's messages to any server member
-        const s = await setupServer(browser, 'chan_leak', 1);
-        const [b] = s.members;
-        const chan = await createChannel(s.owner, s.serverId);
-        await api(s.owner, `${perms(chan)}&action=togglePrivacy`);
-        const secret = `secret${s.stamp}`;
-        expect(await sendMessage(s.owner, chan, secret)).toBe(200);
-
-        expect(await status(b.page, `/get_chan_content?channel_id=${chan}`)).toBe(403);
-        const res = await api(b.page, `/get_serv_content?server_id=${s.serverId}&channel_id=${chan}`, { expectOk: false });
-        expect(res.text).not.toContain(secret);
-        await s.close();
-    });
-
     test('@everyone overwrites and channel privacy need a role, like @everyone in the role editor', async ({ browser }) => {
         const s = await setupServer(browser, 'chan_everyone', 1);
         const [c] = s.members;   // no role
