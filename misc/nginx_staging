@@ -1,5 +1,6 @@
 server{
     listen 80;
+    listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
     server_name staging-mycelium.carbonlab.dev;
 
     # Keep staging private + out of search results.
@@ -15,7 +16,7 @@ server{
 
     location /static/ {
         autoindex off;
-        root /var/www/html/mycelium-staging;
+        root [PATH];
     }
 
     # Uploads live on the content site below; old links go through the app (see misc/nginx_prod).
@@ -46,8 +47,9 @@ map $uri $mycelium_staging_content_cache {
 
 server{
     listen 80;
+    listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
     server_name mycelium-staging.kip.yt;
-    root /var/www/html/mycelium-staging/static/attachments;
+    root [PATH]/static/attachments;
     autoindex off;
 
     # SECRET of staging.ini's CONTENT section, filled in by `vesta nginx setup staging`
@@ -78,7 +80,9 @@ server{
 
 server{
     listen 80;
+    listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
     listen 443;
+    listen [::]:443;
     server_name ws-staging.carbonlab.dev;
 
     location / {

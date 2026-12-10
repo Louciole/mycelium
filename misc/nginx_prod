@@ -1,5 +1,6 @@
 server{
     listen 80;
+    listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
     server_name disclone.carbonlab.dev;
     server_name mycelium.carbonlab.dev;
 
@@ -10,7 +11,7 @@ server{
 
     location /static/ {
         autoindex off;
-        root /var/www/html/mycelium;
+        root [PATH];
     }
 
     # User uploads are never served from the app's origin: they live on the content
@@ -50,8 +51,9 @@ map $uri $mycelium_content_cache {
 
 server{
     listen 80;
+    listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
     server_name mycelium.kip.yt;
-    root /var/www/html/mycelium/static/attachments;
+    root [PATH]/static/attachments;
     autoindex off;
 
     # SECRET of server.ini's CONTENT section, filled in by `vesta nginx setup`
@@ -82,7 +84,9 @@ server{
 
 server{
     listen 80;
+    listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
     listen 443;
+    listen [::]:443;
     server_name ws.carbonlab.dev;
     location / {
         proxy_set_header Host $host;
