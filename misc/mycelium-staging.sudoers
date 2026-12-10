@@ -1,0 +1,6 @@
+# /etc/sudoers.d/mycelium-staging (mode 0440, root:root)
+# Check before keeping it: visudo -cf /etc/sudoers.d/mycelium-staging
+# Full paths on purpose: sudo matches the command as resolved (/usr/bin on Debian 12).
+gitlab-runner ALL=(root) NOPASSWD: /usr/bin/systemctl start mycelium-staging, /usr/bin/systemctl stop mycelium-staging, /usr/bin/systemctl restart mycelium-staging
+# No psql here on purpose: the scripts reach PostgreSQL as the mycelium_staging role (CREATEDB,
+# not superuser), so the runner never gets a path to the production databases.

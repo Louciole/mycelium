@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loginUser } from './helpers/authHelpers.mjs';
+import { loginUser, APP_DEBUG } from './helpers/authHelpers.mjs';
 import { waitForAppReady } from './helpers/callHelpers.mjs';
 import { createServerViaUi, openServerFromSidebarById } from './helpers/serverHelpers.mjs';
 import { createNoteChannelViaUi, openNoteChannel, waitForNoteChannelLoaded, getFirstBlockOfType } from './helpers/workspaceHelpers.mjs';
@@ -88,6 +88,8 @@ async function databaseAndMail(page, channelId, people) {
 }
 
 test.describe('Notes mail block', () => {
+    // Reads the mails the server captured (get_debug_mails): only a DEBUG app has them
+    test.skip(!APP_DEBUG, 'needs a DEBUG app (get_debug_mails)');
     test.setTimeout(TEST_TIMEOUT);
 
     test('a database of the page: variables, test, confirm, send, refusals, stamp, unsubscribe', async ({ page }) => {

@@ -4,6 +4,10 @@ After=network.target postgresql.service
 
 [Service]
 Type=simple
+# The deploy (rsync --delete, the DB reset's cleanup) runs as the CI runner: the files the
+# app creates (uploads_tmp, static/attachments, mailing/*.fernet) must be its own.
+User=gitlab-runner
+Group=gitlab-runner
 Restart=always
 WorkingDirectory=/opt/mycelium-staging
 ExecStart=/opt/mycelium-staging/venv/bin/python /opt/mycelium-staging/server.py

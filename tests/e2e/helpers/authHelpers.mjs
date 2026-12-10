@@ -2,13 +2,53 @@
  * Authentication helpers for E2E tests.
  */
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const execFileAsync = promisify(execFile);
+
 // The front server started by playwright.config.mjs (static files + proxy to the
 // app), or e.g. E2E_BASE_URL=http://localhost:808 to go through nginx.
 export const SERVER_URL = process.env.E2E_BASE_URL || 'http://localhost:8808';
 export const TEST_PASSWORD = 'Test123!';
+
+/** "user:password" of the HTTP basic auth in front of staging (E2E_BASIC_AUTH), or null. */
+const BASIC_AUTH = process.env.E2E_BASIC_AUTH || null;
+/** Playwright's httpCredentials for that auth (only for the app's own origin). */
+export const HTTP_CREDENTIALS = BASIC_AUTH
+    ? { username: BASIC_AUTH.slice(0, BASIC_AUTH.indexOf(':')), password: BASIC_AUTH.slice(BASIC_AUTH.indexOf(':') + 1),
+        origin: new URL(SERVER_URL).origin }
+    : undefined;
+/** The same, as a header for Node's fetch (the global teardown). */
+export const BASIC_AUTH_HEADERS = BASIC_AUTH ? { authorization: `Basic ${Buffer.from(BASIC_AUTH).toString('base64')}` } : {};
 // Signup + first page loads: when the run's first browsers all start at once it can
 // take more than 10 s (it's setup: the tests time what they check themselves).
 const NAVIGATION_TIMEOUT = 30000;
+
+/** False when the app under test runs without DEBUG (staging): the debug-only endpoints
+ *  (get_debug_otp, get_debug_mails) answer 403, so the specs that need them are skipped. */
+export const APP_DEBUG = process.env.E2E_APP_DEBUG !== 'false';
+
+/**
+ * The sign-up verification code of `email`.
+ * DEBUG app: /get_debug_otp. Otherwise E2E_OTP_COMMAND (misc/staging_otp.sh) reads it
+ * from the auth database, on the machine that runs the app: the sign-up flow itself
+ * stays the real one, only the way the test reads the code differs.
+ */
+async function getOtp(page, email) {
+    if (APP_DEBUG) {
+        const otpResponse = await page.request.post(`${SERVER_URL}/get_debug_otp?email=${encodeURIComponent(email)}`);
+        if (!otpResponse.ok()) {
+            throw new Error(`Failed to get OTP: ${otpResponse.status()}`);
+        }
+        return (await otpResponse.json()).code;
+    }
+    const command = process.env.E2E_OTP_COMMAND;
+    if (!command) throw new Error('E2E_APP_DEBUG=false needs E2E_OTP_COMMAND (e.g. misc/staging_otp.sh)');
+    const { stdout } = await execFileAsync('bash', [command, email]);
+    const code = stdout.trim();
+    if (!/^\d{6}$/.test(code)) throw new Error(`No verification code for ${email} (got "${code}")`);
+    return code;
+}
 
 // Email of the test account each page is logged in as (see accountOf).
 const accounts = new WeakMap();
@@ -52,11 +92,7 @@ export async function loginUser(page, username) {
         console.log(`   📧 New account - verification needed for ${email}`);
 
         // 3.1.1 - Retrieve OTP through the get_debug_otp endpoint
-        const otpResponse = await page.request.post(`${SERVER_URL}/get_debug_otp?email=${encodeURIComponent(email)}`);
-        if (!otpResponse.ok()) {
-            throw new Error(`Failed to get OTP: ${otpResponse.status()}`);
-        }
-        const { code } = await otpResponse.json();
+        const code = await getOtp(page, email);
         console.log(`   🔑 OTP retrieved: ${code}`);
 
         // 3.1.2 - Fill OTP

@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
-import { SERVER_URL } from './e2e/helpers/authHelpers.mjs';
+import { SERVER_URL, HTTP_CREDENTIALS } from './e2e/helpers/authHelpers.mjs';
 
 // Absolute paths: the root playwright.config.mjs re-exports this config, and
 // relative ones would resolve against the repo root.
@@ -15,7 +15,7 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   // Locally, past 4 workers the browsers saturate the CPU and the WSL server slows
   // down instead (measured: 8 workers is no faster, and its boots time out).
-  workers: process.env.CI ? 1 : Number(process.env.E2E_WORKERS || 4),
+  workers: Number(process.env.E2E_WORKERS || (process.env.CI ? 1 : 4)),
   reporter: 'html',
   // Deletes the servers the tests created (see e2e/helpers/cleanupHelpers.mjs)
   globalTeardown: here('./e2e/helpers/globalTeardown.mjs'),
@@ -32,6 +32,7 @@ export default defineConfig({
 
   use: {
     baseURL: SERVER_URL,
+    httpCredentials: HTTP_CREDENTIALS,   // staging's basic auth (E2E_BASIC_AUTH); undefined locally
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

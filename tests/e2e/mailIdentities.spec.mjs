@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loginUser } from './helpers/authHelpers.mjs';
+import { loginUser, APP_DEBUG } from './helpers/authHelpers.mjs';
 import { waitForAppReady } from './helpers/callHelpers.mjs';
 import { createServerViaUi, openServerFromSidebarById, openServerSettings } from './helpers/serverHelpers.mjs';
 import { acceptDialog } from './helpers/dialogHelpers.mjs';
@@ -64,6 +64,8 @@ async function closeAndReopenMailTab(page) {
 }
 
 test.describe('Server sending addresses', () => {
+    // Reads the mails the server captured (get_debug_mails): only a DEBUG app has them
+    test.skip(!APP_DEBUG, 'needs a DEBUG app (get_debug_mails)');
     test.setTimeout(TEST_TIMEOUT);
 
     test('add, refuse a wrong password, verify by code, rename and remove', async ({ page }) => {

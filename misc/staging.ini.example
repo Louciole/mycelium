@@ -1,3 +1,4 @@
+# NO inline comments after a value: configparser would keep them in the value.
 # Template for /etc/mycelium/staging.ini  (chmod 600, owned by gitlab-runner)
 # Copy to the box, fill in real secrets. NEVER commit the filled-in version.
 #
@@ -6,30 +7,38 @@
 
 [server]
 IP = 0.0.0.0
-PORT = 9776                 # prod is 9876 — MUST differ on a shared box
+# prod is 9876 — MUST differ on a shared box
+PORT = 9776
 DEBUG = false
 DEFAULT_ENDPOINT = /channels
 SERVICE_NAME = Mycelium (staging)
 
 [security]
-SECRET_KEY = CHANGE_ME      # use a distinct random key, not prod's
+# use a distinct random key, not prod's
+SECRET_KEY = CHANGE_ME
 
 [DB]
+# lets `vesta db rebuild` (the deploy and the e2e job) drop and recreate the databases: staging only
+ALLOW_REBUILD = true
 DB_USER = mycelium_staging
 DB_PASSWORD = CHANGE_ME
-DB_NAME = mycelium_staging  # prod is mycelium
+# prod is mycelium
+DB_NAME = mycelium_staging
 DB_HOST = localhost
 DB_PORT = 5432
 POOL_SIZE = 2
 
 [UNIAUTH]
-DB_NAME = uniauth_staging   # prod is uniauth
+# prod is uniauth
+DB_NAME = uniauth_staging
 DB_HOST = localhost
 DB_PORT = 5432
 
 [MAILING]
-# Neutered on staging so it can never email real users. Leave DKIM empty
-# and point at a throwaway/disabled account, or a local catch-all.
+# Neutered on staging so it can never email real users: SINK drops every mail of the
+# noreply sender (sign-up / reset codes). The e2e job signs up hundreds of accounts on
+# addresses nobody owns and reads their codes from the auth database (misc/staging_otp.sh).
+SINK = true
 MAILING_ADDRESS = noreply@staging.carbonlab.dev
 NOREPLY_PASSWORD = CHANGE_ME
 MAILING_HOST = ssl0.ovh.net
@@ -39,7 +48,8 @@ DKIM_SELECTOR =
 DKIM_KEY_PATH = mailing/dkim.txt
 
 [NOTIFICATION]
-PORT = 9788                 # prod is 9888 — MUST differ on a shared box
+# prod is 9888 — MUST differ on a shared box
+PORT = 9788
 DEBUG_URL = ws://localhost:9788
 URL = wss://ws-staging.carbonlab.dev
 

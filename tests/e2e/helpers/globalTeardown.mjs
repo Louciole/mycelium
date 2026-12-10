@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { SERVER_URL, TEST_PASSWORD } from './authHelpers.mjs';
+import { SERVER_URL, TEST_PASSWORD, BASIC_AUTH_HEADERS } from './authHelpers.mjs';
 import { CREATED_SERVERS_FILE } from './cleanupHelpers.mjs';
 
 /** Logs a test account in and returns its session as a Cookie header (null on failure). */
 async function login(email) {
-    const res = await fetch(`${SERVER_URL}/login?email=${encodeURIComponent(email)}&password=${encodeURIComponent(TEST_PASSWORD)}`, { method: 'POST' });
+    const res = await fetch(`${SERVER_URL}/login?email=${encodeURIComponent(email)}&password=${encodeURIComponent(TEST_PASSWORD)}`, { method: 'POST', headers: BASIC_AUTH_HEADERS });
     if (!res.ok || (await res.text()).trim() !== 'ok') return null;
     return setCookies(res.headers).map((c) => c.split(';')[0]).join('; ');
 }
@@ -37,7 +37,7 @@ export default async function globalTeardown() {
                 if (!cookie) { skipped++; continue; }
                 // delete_server answers with a redirect to /channels when it worked;
                 // 403 = already deleted by the test, or no longer the owner's to delete.
-                const res = await fetch(`${SERVER_URL}/delete_server?server_id=${id}`, { method: 'POST', headers: { cookie }, redirect: 'manual' });
+                const res = await fetch(`${SERVER_URL}/delete_server?server_id=${id}`, { method: 'POST', headers: { ...BASIC_AUTH_HEADERS, cookie }, redirect: 'manual' });
                 if (res.status >= 200 && res.status < 400) deleted++;
                 else skipped++;
             }

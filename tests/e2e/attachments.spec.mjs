@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { loginUser } from './helpers/authHelpers.mjs';
+import { loginUser, SERVER_URL } from './helpers/authHelpers.mjs';
 import { waitForAppReady, createConversation } from './helpers/callHelpers.mjs';
 import { createChannel, setupServer, enc } from './helpers/permissionHelpers.mjs';
 
@@ -56,7 +56,12 @@ test.describe('Attachments — content site', () => {
             await loginUser(outsider, `e2e_att_out_${stamp}`);
             await waitForAppReady(outsider);
             const contentOrigin = await owner.evaluate(async () => (await import('/config')).CONTENT_ORIGIN);
-            expect(contentOrigin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);   // another site than localhost
+            // another site than the app: on the local setup frontServer plays it on 127.0.0.1,
+            // on staging it is the real content domain (misc/nginx_staging)
+            expect(new URL(contentOrigin).hostname).not.toBe(new URL(SERVER_URL).hostname);
+            if (['localhost', '127.0.0.1'].includes(new URL(SERVER_URL).hostname)) {
+                expect(contentOrigin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+            }
 
             // ── A server channel's attachment: in that channel's folder ───────
             const channelId = await createChannel(owner, serverId, 'textual');
