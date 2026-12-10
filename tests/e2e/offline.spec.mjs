@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loginUser } from './helpers/authHelpers.mjs';
+import { loginUser, SERVER_URL } from './helpers/authHelpers.mjs';
 import { waitForAppReady } from './helpers/callHelpers.mjs';
 import {
     createServerViaUi,
@@ -122,7 +122,12 @@ test.describe('Offline mode - E2E', () => {
             return [window.attachmentUrl(atts[0].filepath), window.attachmentUrl(pfp)];
         }, PNG);
         expect(urls[0]).toMatch(/^\/attachment\?path=text_/);
-        expect(urls[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
+        // The content site is another site than the app: locally frontServer plays it on 127.0.0.1
+        if (['localhost', '127.0.0.1'].includes(new URL(SERVER_URL).hostname)) {
+            expect(urls[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
+        } else {
+            expect(new URL(urls[1]).hostname).not.toBe(new URL(SERVER_URL).hostname);
+        }
 
         const widths = () => page.evaluate((urls) => Promise.all(urls.map((src) => new Promise((resolve) => {
             const img = new Image();

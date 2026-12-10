@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
-import { SERVER_URL, HTTP_CREDENTIALS, CF_HEADERS } from './e2e/helpers/authHelpers.mjs';
+import { SERVER_URL, HTTP_CREDENTIALS, CF_STORAGE_STATE } from './e2e/helpers/authHelpers.mjs';
 
 // Absolute paths: the root playwright.config.mjs re-exports this config, and
 // relative ones would resolve against the repo root.
@@ -33,7 +33,7 @@ export default defineConfig({
   use: {
     baseURL: SERVER_URL,
     httpCredentials: HTTP_CREDENTIALS,   // staging's basic auth (E2E_BASIC_AUTH); undefined locally
-    extraHTTPHeaders: CF_HEADERS,        // lets the Cloudflare WAF skip rule through (E2E_CF_TOKEN); {} locally
+    storageState: CF_STORAGE_STATE,      // the cookie the Cloudflare WAF skip rule looks for (E2E_CF_TOKEN); undefined locally
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

@@ -106,7 +106,7 @@ e2e-staging:
     E2E_OTP_COMMAND: /opt/mycelium-staging/misc/staging_otp.sh
     # staging's HTTP basic auth, "user:password": a masked CI/CD variable (misc/deploy_staging.sh, setup)
     E2E_BASIC_AUTH: $STAGING_BASIC_AUTH
-    # secret header a Cloudflare WAF Skip rule matches (x-ci-token), so the suite isn't taken for a bot: masked variable
+    # secret a Cloudflare WAF Skip rule matches (header x-ci-token or cookie ci_token), so the suite isn't taken for a bot: masked variable
     E2E_CF_TOKEN: $STAGING_CF_TOKEN
     E2E_WORKERS: "2"
   script:
@@ -127,10 +127,10 @@ e2e-staging:
     # only project members (Developer+) may download them. The APK/AAB jobs keep the default
     # (access: all) so the apps stay public.
     access: developer
-    # the config lives in tests/: so do its report and its traces/screenshots/videos
+    # Playwright writes both in the directory it is run from (the root), not next to its config
     paths:
-      - tests/playwright-report/
-      - tests/test-results/
+      - playwright-report/
+      - test-results/
 
 
 build-apk:

@@ -237,7 +237,10 @@ test.describe('Drive — E2E', () => {
             const r = await fetch(`/download_drive_file?file_id=${id}`, { method: 'POST', credentials: 'include' });
             return { status: r.status, csp: r.headers.get('content-security-policy') };
         }, htmlId);
-        expect(dl).toEqual({ status: 200, csp: "sandbox; default-src 'none'" });
+        // Several Content-Security-Policy headers (the app's, and the one nginx adds in front of it on
+        // staging) arrive joined by ", ": a browser enforces all of them, so the sandbox one must be there.
+        expect(dl.status).toBe(200);
+        expect(dl.csp.split(', ')).toContain("sandbox; default-src 'none'");
     });
 
     test('drive links in messages and notes, and the # autocomplete', async ({ browser }) => {

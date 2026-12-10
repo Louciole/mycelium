@@ -21,10 +21,18 @@ export const HTTP_CREDENTIALS = BASIC_AUTH
 /** The same, as a header for Node's fetch (the global teardown). */
 export const BASIC_AUTH_HEADERS = BASIC_AUTH ? { authorization: `Basic ${Buffer.from(BASIC_AUTH).toString('base64')}` } : {};
 
-/** A secret header (E2E_CF_TOKEN) that a Cloudflare WAF "Skip" rule on the staging hosts looks for,
- *  so the suite's traffic is not challenged as a bot: the server's IPv6 changes (DDNS), a header doesn't.
- *  Sent to every host the pages call (Playwright's extraHTTPHeaders): the app's own only, in practice. */
+/** The secret (E2E_CF_TOKEN) that a Cloudflare WAF "Skip" rule on the staging hosts looks for, so the
+ *  suite's traffic is not challenged as a bot (the server's IPv6 changes with the DDNS, a secret doesn't).
+ *  Node's fetch sends it as a header; the browsers send it as a COOKIE (CF_STORAGE_STATE): a custom request
+ *  header on every request (extraHTTPHeaders) forces a CORS preflight on each cross-origin fetch, e.g. the
+ *  app's page fetching an image of the content site, which fails. */
 export const CF_HEADERS = process.env.E2E_CF_TOKEN ? { 'x-ci-token': process.env.E2E_CF_TOKEN } : {};
+/** The same secret as a cookie of the app's parent domain (carbonlab.dev: the app and its websocket host). */
+export const CF_STORAGE_STATE = process.env.E2E_CF_TOKEN
+    ? { cookies: [{ name: 'ci_token', value: process.env.E2E_CF_TOKEN,
+        domain: '.' + new URL(SERVER_URL).hostname.split('.').slice(1).join('.'), path: '/',
+        httpOnly: true, secure: true, sameSite: 'Lax', expires: -1 }], origins: [] }
+    : undefined;
 /** Everything staging's front doors want, as headers (Node's fetch). */
 export const FRONT_HEADERS = { ...BASIC_AUTH_HEADERS, ...CF_HEADERS };
 // Signup + first page loads: when the run's first browsers all start at once it can
