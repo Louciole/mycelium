@@ -10,6 +10,8 @@ source "$(dirname "$0")/staging_env.sh"
 HOST="${STAGING_URL#https://}"
 # staging is behind HTTP basic auth (misc/nginx_staging): "user:password", a CI/CD variable
 AUTH=(); [ -n "${STAGING_BASIC_AUTH:-}" ] && AUTH=(-u "$STAGING_BASIC_AUTH")
+# the Cloudflare WAF skip rule's secret header (STAGING_CF_TOKEN), for the public check
+[ -n "${STAGING_CF_TOKEN:-}" ] && AUTH+=(-H "x-ci-token: $STAGING_CF_TOKEN")
 JAR="$(mktemp)"; trap 'rm -f "$JAR"' EXIT
 
 # check <base url> [curl args...]

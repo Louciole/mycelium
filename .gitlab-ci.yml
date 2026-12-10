@@ -106,6 +106,8 @@ e2e-staging:
     E2E_OTP_COMMAND: /opt/mycelium-staging/misc/staging_otp.sh
     # staging's HTTP basic auth, "user:password": a masked CI/CD variable (misc/deploy_staging.sh, setup)
     E2E_BASIC_AUTH: $STAGING_BASIC_AUTH
+    # secret header a Cloudflare WAF Skip rule matches (x-ci-token), so the suite isn't taken for a bot: masked variable
+    E2E_CF_TOKEN: $STAGING_CF_TOKEN
     E2E_WORKERS: "2"
   script:
     # resource_group isn't ordered: a newer deploy may have taken the group before this job

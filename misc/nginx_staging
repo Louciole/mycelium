@@ -81,8 +81,6 @@ server{
 server{
     listen 80;
     listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
-    listen 443;
-    listen [::]:443;
     server_name ws-staging.carbonlab.dev;
 
     location / {

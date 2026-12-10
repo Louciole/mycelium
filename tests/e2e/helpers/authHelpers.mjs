@@ -20,6 +20,13 @@ export const HTTP_CREDENTIALS = BASIC_AUTH
     : undefined;
 /** The same, as a header for Node's fetch (the global teardown). */
 export const BASIC_AUTH_HEADERS = BASIC_AUTH ? { authorization: `Basic ${Buffer.from(BASIC_AUTH).toString('base64')}` } : {};
+
+/** A secret header (E2E_CF_TOKEN) that a Cloudflare WAF "Skip" rule on the staging hosts looks for,
+ *  so the suite's traffic is not challenged as a bot: the server's IPv6 changes (DDNS), a header doesn't.
+ *  Sent to every host the pages call (Playwright's extraHTTPHeaders): the app's own only, in practice. */
+export const CF_HEADERS = process.env.E2E_CF_TOKEN ? { 'x-ci-token': process.env.E2E_CF_TOKEN } : {};
+/** Everything staging's front doors want, as headers (Node's fetch). */
+export const FRONT_HEADERS = { ...BASIC_AUTH_HEADERS, ...CF_HEADERS };
 // Signup + first page loads: when the run's first browsers all start at once it can
 // take more than 10 s (it's setup: the tests time what they check themselves).
 const NAVIGATION_TIMEOUT = 30000;

@@ -11,7 +11,7 @@ IP = 0.0.0.0
 PORT = 9776
 DEBUG = false
 DEFAULT_ENDPOINT = /channels
-SERVICE_NAME = Mycelium (staging)
+SERVICE_NAME = Mycelium staging
 
 [security]
 # use a distinct random key, not prod's
