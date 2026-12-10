@@ -12,27 +12,25 @@ HOST="${STAGING_URL#https://}"
 AUTH=(); [ -n "${STAGING_BASIC_AUTH:-}" ] && AUTH=(-u "$STAGING_BASIC_AUTH")
 # the Cloudflare WAF skip rule's secret header (STAGING_CF_TOKEN), for the public check
 [ -n "${STAGING_CF_TOKEN:-}" ] && AUTH+=(-H "x-ci-token: $STAGING_CF_TOKEN")
-JAR="$(mktemp)"; trap 'rm -f "$JAR"' EXIT
+HDR="$(mktemp)"; trap 'rm -f "$HDR"' EXIT
 
 # check <base url> [curl args...]
 check() {
   local base="$1"; shift
-  local code answer servers
+  local code answer servers cookies
   for i in $(seq 1 60); do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "${AUTH[@]}" "$@" "$base/" || true)"
     [ "$code" = 200 ] && break
     [ "$i" = 60 ] && { echo "!! $base still answers '$code' after 60 tries"; return 1; }
     sleep 2
   done
-  : > "$JAR"
-  answer="$(curl -s --max-time 20 -c "$JAR" "${AUTH[@]}" "$@" -X POST "$base/login" --get \
+  answer="$(curl -s --max-time 20 -D "$HDR" "${AUTH[@]}" "$@" -X POST "$base/login" --get \
     --data-urlencode "email=test@test.com" --data-urlencode "password=azertyiop")"
   [ "$(echo "$answer" | tr -d '[:space:]"')" = ok ] || { echo "!! demo login failed: ${answer:0:200}"; return 1; }
-  # the session cookies are Secure: over plain http curl would not send them back
-  if [ "${base#https://}" = "$base" ]; then
-    awk -F'\t' 'BEGIN{OFS="\t"} NF>=7 && $4=="TRUE"{$4="FALSE"} {print}' "$JAR" > "$JAR.n" && mv "$JAR.n" "$JAR"
-  fi
-  servers="$(curl -s --max-time 20 -b "$JAR" "${AUTH[@]}" "$@" -X POST "$base/get_user_servers")"
+  # The session cookies are Secure: over plain http curl drops them from its jar, so read the
+  # Set-Cookie headers and send the cookies back by hand.
+  cookies="$(tr -d '\r' < "$HDR" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | paste -sd';' | sed 's/;/; /g')"
+  servers="$(curl -s --max-time 20 -H "Cookie: $cookies" "${AUTH[@]}" "$@" -X POST "$base/get_user_servers")"
   echo "$servers" | grep -q "Mycelium Lounge" || { echo "!! the demo servers are missing: ${servers:0:200}"; return 1; }
 }
 
