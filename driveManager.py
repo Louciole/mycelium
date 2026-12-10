@@ -1,14 +1,47 @@
+import hashlib
 import json
 import mimetypes
 import os
 import re
+import secrets
+import shutil
+import threading
+import time
 
 from vesta import HTTPError
-from constants import PHOTON_ORIGIN
+from vesta.http.response import Response
+from constants import PHOTON_ORIGIN, USER_STORAGE_QUOTA
 
 
 MAX_NAME_LENGTH = 255         # drive_file.filename / drive_folder.foldername are varchar(255)
 MAX_LINKS = 50                # drive_links: refs resolved per call
+
+# Chunked uploads (DriveManager.upload_start…): a chunk stays well under
+# Cloudflare's 100 MB body limit; the client sends 8 MB ones.
+UPLOAD_CHUNK_MAX = 16 * 1024 * 1024
+UPLOAD_TTL = 24 * 3600        # an upload idle this long is dropped
+UPLOAD_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+UPLOAD_OPEN_MAX = 20                  # unfinished uploads per user
+UPLOAD_OPEN_BYTES = USER_STORAGE_QUOTA  # their declared sizes, together, per user
+# token -> (sha256 so far, bytes it covers): spares finish re-reading the file.
+# Lost on restart, or skipped by an out-of-order write: finish hashes the file then.
+_upload_hashes = {}
+# token -> {"done", "error"}: finishes placing their blob in a thread (upload_finish)
+_finalize_jobs = {}
+
+# The statuses these endpoints answer with that vesta doesn't list.
+Response.CODES.setdefault(409, "409 Conflict")
+Response.CODES.setdefault(410, "410 Gone")
+Response.CODES.setdefault(429, "429 Too Many Requests")
+
+# A blob's extension on disk (what nginx types it by): the name's final one,
+# lowercased, when it is a plain token; else none. Shared by every drive write.
+_EXT_RE = re.compile(r"[a-z0-9_+~-]{1,32}")
+
+
+def _disk_ext(filename):
+    ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ''
+    return ext if _EXT_RE.fullmatch(ext) else ''
 
 # "<#drive:12>" mentions a drive (its ids may collide with other channel
 # types', hence the prefix); it can point inside it: "drive:12/d:45" (folder)
@@ -162,7 +195,7 @@ class DriveManager:
         # lands on disk and drives the content-type nginx serves. Any type is
         # allowed: active ones (HTML, SVG, JS…) are made inert where they're
         # served — /static/attachments/ is sandboxed (misc/nginx_*).
-        ext = filename.rsplit('.', 1)[1].lower() if '.' in filename else ''
+        ext = _disk_ext(filename)
 
         # Approximate file size from base64 length
         content_data = content.split(",")[1] if "," in content else content
@@ -247,6 +280,328 @@ class DriveManager:
         file_id = self.upload(uid, drive_id, (filename, file), parent_folder)
         self.notify_changed(drive_id)
         return json.dumps({"file_id": file_id, "filename": filename})
+
+    # ── Resumable chunked uploads ─────────────────────────────────────────────
+    # start → chunk… (in order, retried/resumed with status) → finish. The bytes
+    # go to <app>/uploads_tmp/<token>.part (outside static/: never served), then
+    # finish moves them to the content-addressed path saveFile would give them.
+    # static/servers/drive-upload.mjs uploadSingleDriveFile is the client.
+    #
+    # An open upload (file_id NULL) reserves its declared size: against its
+    # server's quota, and against UPLOAD_OPEN_BYTES per uploader (a user is in
+    # many servers) — disk can't be filled with uploads never finished. A
+    # finished row keeps file_id so a repeated finish answers the same file.
+
+    def _upload_tmp_dir(self):
+        return os.path.join(self.srv.path, "uploads_tmp")
+
+    def _upload_tmp_path(self, token):
+        # token is a row id (secrets.token_urlsafe: [A-Za-z0-9_-]) checked by
+        # _own_upload, never the filename: no value can leave the folder.
+        assert UPLOAD_TOKEN_RE.match(token)
+        return os.path.join(self._upload_tmp_dir(), token + ".part")
+
+    def _attachments_dir(self):
+        return os.path.realpath(os.path.join(self.srv.path, "static", "attachments"))
+
+    def _forget_upload(self, token):
+        _upload_hashes.pop(token, None)
+        _finalize_jobs.pop(token, None)
+
+    def _drop_unlinked_blob(self, filepath, file_id):
+        """The blob an unfinished upload had already placed (see _place_blob): no
+        drive_file points at it, so unless something else shares its content it is
+        an orphan nobody would ever delete."""
+        if filepath and file_id is None and self.srv._isFilepathOrphaned(filepath):
+            self._remove_blob(filepath)
+
+    def _remove_upload(self, token):
+        self._forget_upload(token)
+        with self.srv.db.pool.connection() as conn:
+            gone = conn.execute("DELETE FROM drive_upload WHERE id = %s RETURNING filepath, file_id",
+                                (token,)).fetchone()
+        if gone:
+            self._drop_unlinked_blob(gone["filepath"], gone["file_id"])
+        try:
+            os.remove(self._upload_tmp_path(token))
+        except FileNotFoundError:
+            pass
+
+    def start_upload_sweeper(self):
+        """Hourly, in a daemon thread: drop uploads idle for UPLOAD_TTL."""
+        def run():
+            while True:
+                try:
+                    self.sweep_uploads()
+                except Exception as e:
+                    print(f"[drive] upload sweep failed: {e}")
+                time.sleep(3600)
+        threading.Thread(target=run, daemon=True, name="drive-upload-sweeper").start()
+
+    def sweep_uploads(self):
+        """Drop uploads idle for UPLOAD_TTL (row + temp file; finished rows too,
+        their file is in the drive), and stray .part files no row knows about."""
+        now = time.time()
+        with self.srv.db.pool.connection() as conn:
+            dropped = conn.execute(
+                "DELETE FROM drive_upload WHERE updated_at < now() - make_interval(secs => %s) "
+                "RETURNING id, filepath, file_id", (UPLOAD_TTL,)).fetchall()
+            live = {r["id"] for r in conn.execute("SELECT id FROM drive_upload").fetchall()}
+        stale = [r["id"] for r in dropped]
+        for row in dropped:
+            self._forget_upload(row["id"])
+            self._drop_unlinked_blob(row["filepath"], row["file_id"])
+        folder = self._upload_tmp_dir()
+        try:
+            names = os.listdir(folder)
+        except FileNotFoundError:
+            return
+        for name in names:
+            token = name[:-5] if name.endswith(".part") else None
+            path = os.path.join(folder, name)
+            try:
+                if token in live:
+                    continue
+                if token in stale or now - os.path.getmtime(path) > UPLOAD_TTL:
+                    os.remove(path)
+            except OSError:
+                pass
+
+    def _own_upload(self, upload_id):
+        """The caller's upload row, or 404 (also for someone else's token: its
+        existence isn't revealed)."""
+        uid = self.srv.getUser()
+        row = None
+        if isinstance(upload_id, str) and UPLOAD_TOKEN_RE.match(upload_id):
+            with self.srv.db.pool.connection() as conn:
+                row = conn.execute("SELECT * FROM drive_upload WHERE id = %s", (upload_id,)).fetchone()
+        if not row or int(row["uploader"]) != int(uid):
+            raise HTTPError(self.srv.response, 404, "Upload not found")
+        return uid, dict(row)
+
+    def _upload_write_access(self, drive_id, uid):
+        """Drive row; raise unless ``uid`` may still upload there (checked on
+        every chunk: a member removed meanwhile can't keep writing)."""
+        drive = self._get_drive_access(drive_id, uid)
+        self._require_drive_write(drive, drive_id, uid)
+        return drive
+
+    def upload_start(self, drive_id, filename, size, parent_folder=None):
+        uid = self.srv.getUser()
+        drive = self._upload_write_access(drive_id, uid)
+        parent_folder = self._resolve_folder(drive_id, parent_folder)
+        filename = self._clean_name(filename)
+        try:
+            size = int(size)
+        except (TypeError, ValueError):
+            raise HTTPError(self.srv.response, 400, "invalid size")
+        if size < 0:
+            raise HTTPError(self.srv.response, 400, "invalid size")
+
+        with self.srv.db.pool.connection() as conn:
+            mine = conn.execute(
+                "SELECT count(*) AS n, coalesce(sum(size), 0) AS bytes FROM drive_upload "
+                "WHERE uploader = %s AND file_id IS NULL", (uid,)).fetchone()
+            reserved = conn.execute(
+                "SELECT coalesce(sum(u.size), 0) AS bytes FROM drive_upload u "
+                "JOIN drive_channel d ON d.id = u.drive_channel "
+                "WHERE d.server = %s AND u.file_id IS NULL", (drive["server"],)).fetchone()["bytes"]
+        if mine["n"] >= UPLOAD_OPEN_MAX or int(mine["bytes"]) + size > UPLOAD_OPEN_BYTES:
+            raise HTTPError(self.srv.response, 429, "too many uploads in progress")
+        self.srv._checkQuota(drive["server"], int(reserved) + size)
+
+        token = secrets.token_urlsafe(24)
+        os.makedirs(self._upload_tmp_dir(), exist_ok=True)
+        open(self._upload_tmp_path(token), "wb").close()
+        with self.srv.db.pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO drive_upload (id, drive_channel, uploader, filename, parent_folder, size) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (token, int(drive_id), uid, filename, parent_folder, size))
+        _upload_hashes[token] = (hashlib.sha256(), 0)
+        return json.dumps({"upload_id": token, "chunk_size": UPLOAD_CHUNK_MAX})
+
+    def upload_chunk(self, upload_id, offset, length, chunk):
+        """Append ``chunk`` at ``offset`` (must be the bytes received so far; a
+        re-sent chunk already stored is acknowledged without writing). The chunk
+        is a multipart part sent with "charset=latin1" (vesta decodes parts as
+        text): encoding it back gives the bytes, and ``length`` (its byte size,
+        from the client) catches a part decoded with another charset."""
+        uid, row = self._own_upload(upload_id)
+        try:
+            offset, length = int(offset), int(length)
+        except (TypeError, ValueError):
+            raise HTTPError(self.srv.response, 400, "invalid offset")
+        if length > UPLOAD_CHUNK_MAX:
+            raise HTTPError(self.srv.response, 400, "chunk too large")
+        if isinstance(chunk, str):
+            try:
+                data = chunk.encode("latin1")
+            except UnicodeEncodeError:
+                raise HTTPError(self.srv.response, 400, "chunk must be sent as latin1")
+        elif isinstance(chunk, (bytes, bytearray)):
+            data = bytes(chunk)
+        else:
+            raise HTTPError(self.srv.response, 400, "missing chunk")
+        if len(data) != length:
+            raise HTTPError(self.srv.response, 400, "chunk length mismatch")
+
+        received, size = int(row["received"]), int(row["size"])
+        if offset < 0 or offset + length > size:
+            raise HTTPError(self.srv.response, 400, "chunk out of range")
+        if offset + length <= received:
+            return json.dumps({"received": received})   # a retry of a stored chunk
+        if offset != received:
+            raise HTTPError(self.srv.response, 409, json.dumps({"received": received}))
+        self._upload_write_access(row["drive_channel"], uid)
+
+        path = self._upload_tmp_path(upload_id)
+        try:
+            with open(path, "r+b") as fh:
+                fh.seek(offset)
+                fh.write(data)
+                fh.truncate()   # drop the tail of a write cut short before
+        except FileNotFoundError:
+            self._remove_upload(upload_id)
+            raise HTTPError(self.srv.response, 410, "Upload lost, start again")
+        received = offset + length
+        with self.srv.db.pool.connection() as conn:
+            conn.execute("UPDATE drive_upload SET received = %s, updated_at = now() WHERE id = %s",
+                         (received, upload_id))
+        hasher = _upload_hashes.get(upload_id)
+        if hasher and hasher[1] == offset:
+            hasher[0].update(data)
+            _upload_hashes[upload_id] = (hasher[0], received)
+        else:
+            _upload_hashes.pop(upload_id, None)   # finish hashes the file instead
+        return json.dumps({"received": received})
+
+    def upload_status(self, upload_id):
+        _uid, row = self._own_upload(upload_id)
+        return json.dumps({"received": int(row["received"]), "size": int(row["size"])})
+
+    def upload_cancel(self, upload_id):
+        """The client gave up: free the reservation now rather than in 24 h."""
+        _uid, row = self._own_upload(upload_id)
+        if row["file_id"] is None and upload_id not in _finalize_jobs:
+            self._remove_upload(upload_id)
+        return json.dumps({"status": "ok"})
+
+    def _blob_path(self, drive_id, digest, filename):
+        """Relative path saveFile(content, ext, category="drive_<id>") would give,
+        and its absolute path (checked to stay inside static/attachments)."""
+        ext = _disk_ext(filename)
+        rel = f"drive_{int(drive_id)}/{digest}" + (f".{ext}" if ext else "")
+        base = self._attachments_dir()
+        dest = os.path.realpath(os.path.join(base, rel))
+        if not dest.startswith(base + os.sep):
+            raise ValueError("invalid attachment path")
+        return rel, dest
+
+    def _place_blob(self, token, tmp, drive_id, filename, digest=None):
+        """Hash ``tmp`` (unless ``digest`` is known) and move it to its blob path;
+        record the path on the row. A copy across filesystems lands under a
+        temporary name first, so a crash never leaves a truncated blob."""
+        if digest is None:
+            h = hashlib.sha256()
+            with open(tmp, "rb") as fh:
+                for block in iter(lambda: fh.read(1024 * 1024), b""):
+                    h.update(block)
+            digest = h.hexdigest()
+        rel, dest = self._blob_path(drive_id, digest, filename)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        try:
+            os.replace(tmp, dest)
+        except OSError:
+            partial = os.path.join(os.path.dirname(dest), f".{token}.copy")
+            shutil.copyfile(tmp, partial)
+            os.replace(partial, dest)
+            os.remove(tmp)
+        with self.srv.db.pool.connection() as conn:
+            conn.execute("UPDATE drive_upload SET filepath = %s, updated_at = now() WHERE id = %s", (rel, token))
+        return rel
+
+    def _finalize_in_background(self, token, tmp, drive_id, filename):
+        job = {"done": False, "error": None}
+        _finalize_jobs[token] = job
+
+        def run():
+            try:
+                self._place_blob(token, tmp, drive_id, filename)
+            except Exception as e:
+                print(f"[drive] finishing upload {token} failed: {e}")
+                job["error"] = str(e)
+            finally:
+                job["done"] = True
+        threading.Thread(target=run, daemon=True, name="drive-upload-finish").start()
+
+    def upload_finish(self, upload_id):
+        """Turn a complete upload into a drive file: {file_id, filename}, again on a
+        repeated call. A big file whose hash isn't known yet (server restarted) or
+        that must be copied across filesystems is placed by a thread, not on this
+        request — the answer is then {"pending": true}: call again."""
+        uid, row = self._own_upload(upload_id)
+        if row["file_id"] is not None:
+            return json.dumps({"file_id": int(row["file_id"]), "filename": row["filename"]})
+        drive_id = int(row["drive_channel"])
+        size = int(row["size"])
+        if int(row["received"]) != size:
+            raise HTTPError(self.srv.response, 409, json.dumps({"received": int(row["received"]), "size": size}))
+        # Rights may have changed since start: same checks as a one-shot upload.
+        drive = self._upload_write_access(drive_id, uid)
+        parent_folder = self._resolve_folder(drive_id, row["parent_folder"])
+        # Its own reservation turns into usage here: only its size is checked.
+        self.srv._checkQuota(drive["server"], size)
+
+        rel = row["filepath"]
+        if rel is None:
+            job = _finalize_jobs.get(upload_id)
+            if job and not job["done"]:
+                return json.dumps({"pending": True})
+            if job and job["error"]:
+                self._remove_upload(upload_id)
+                raise HTTPError(self.srv.response, 410, "Upload lost, start again")
+            tmp = self._upload_tmp_path(upload_id)
+            if not os.path.isfile(tmp) or os.path.getsize(tmp) != size:
+                self._remove_upload(upload_id)
+                raise HTTPError(self.srv.response, 410, "Upload lost, start again")
+            hasher = _upload_hashes.get(upload_id)
+            same_fs = os.stat(tmp).st_dev == os.stat(self._attachments_dir()).st_dev
+            if hasher and hasher[1] == size and same_fs:
+                rel = self._place_blob(upload_id, tmp, drive_id, row["filename"], hasher[0].hexdigest())
+            else:
+                self._finalize_in_background(upload_id, tmp, drive_id, row["filename"])
+                return json.dumps({"pending": True})
+        elif not os.path.isfile(os.path.join(self._attachments_dir(), rel)):
+            self._remove_upload(upload_id)
+            raise HTTPError(self.srv.response, 410, "Upload lost, start again")
+
+        # The file and the row's file_id in one transaction, the row locked first: two
+        # finishes at once (the client retries one that timed out while it still runs)
+        # or one retried after a crash never create the drive file twice.
+        created = False
+        with self.srv.db.pool.connection() as conn:
+            locked = conn.execute("SELECT file_id FROM drive_upload WHERE id = %s FOR UPDATE",
+                                  (upload_id,)).fetchone()
+            if not locked:   # swept or cancelled meanwhile
+                file_id = None
+            elif locked["file_id"] is not None:   # the other finish won
+                file_id = int(locked["file_id"])
+            else:
+                file_id = conn.execute(
+                    "INSERT INTO drive_file (drive_channel, filename, filepath, size, uploader, parent_folder) "
+                    "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                    (drive_id, row["filename"], rel, size, uid, parent_folder)).fetchone()["id"]
+                conn.execute("UPDATE drive_upload SET file_id = %s, updated_at = now() WHERE id = %s",
+                             (file_id, upload_id))
+                created = True
+        if file_id is None:
+            raise HTTPError(self.srv.response, 410, "Upload lost, start again")
+        if created:
+            self.srv._adjustStorage(drive["server"], size)
+            self._forget_upload(upload_id)
+            self.notify_changed(drive_id)
+        return json.dumps({"file_id": file_id, "filename": row["filename"]})
 
     def list_drive(self, drive_id, folder_id=None):
         """One folder of a drive (None = root): its subfolders, its files and the
@@ -377,7 +732,7 @@ class DriveManager:
         content_data = content.split(",")[1] if "," in content else content
         new_size = int(len(content_data) * 3 / 4)
 
-        ext = new_name.rsplit('.', 1)[1].lower() if '.' in new_name else ''
+        ext = _disk_ext(new_name)
 
         if mode == "new":
             new_name = self._unique_filename(drive_id, file_info.get("parent_folder"), new_name)

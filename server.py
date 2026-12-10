@@ -31,6 +31,27 @@ import ws_handlers
 fastpysgi.server.max_content_length = 100 * 1024 * 1024  # 100 MB
 
 
+class _FileStream:
+    """A file sent as the response body, block by block (Mycelium.send_download).
+    vesta's expose wrapper calls encode() on a non-bytes result and hands what it
+    returns to the WSGI server: here an iterator, never the whole file in memory."""
+    BLOCK = 256 * 1024
+
+    def __init__(self, path):
+        self.path = path
+
+    def __bool__(self):
+        return True
+
+    def encode(self):
+        return self._blocks()
+
+    def _blocks(self):
+        with open(self.path, 'rb') as fh:
+            while block := fh.read(self.BLOCK):
+                yield block
+
+
 class Mycelium(ForumMixin, Server):
     features = {"websockets": True, "errors": {404: "/static/404.html"}}
     clients = []
@@ -46,6 +67,7 @@ class Mycelium(ForumMixin, Server):
         # closed by the time _cleanup_connection runs.
         self.ws_accounts = {}
         self.drive = DriveManager(self)
+        self.drive.start_upload_sweeper()   # abandoned chunked uploads (driveManager.py)
         self._refreshAdminCache()  # Initialize admin cache
 
         if not self.config.getboolean("server", "DEBUG"):
@@ -652,8 +674,7 @@ class Mycelium(ForumMixin, Server):
         if not os.path.isfile(disk_path):
             raise HTTPError(self.response, 404, "File not found on disk")
         mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        with open(disk_path, 'rb') as fh:
-            content = fh.read()
+        size = os.path.getsize(disk_path)
         # ASCII fallback + RFC 5987 UTF-8 name: quotes, newlines or accents in a
         # filename must not break (or inject into) the header.
         fallback = re.sub(r'[^A-Za-z0-9._ -]', '_', filename) or "download"
@@ -665,8 +686,10 @@ class Mycelium(ForumMixin, Server):
         # renders it anyway (an opaque origin, no scripts).
         self.response.headers.append(('Content-Disposition', disposition))
         self.response.headers.append(('Content-Security-Policy', "sandbox; default-src 'none'"))
-        self.response.headers.append(('Content-Length', str(len(content))))
-        return content
+        self.response.headers.append(('Content-Length', str(size)))
+        # Streamed: drive files can be many GB. fastpysgi pulls the iterator one
+        # block at a time as the socket drains (vesta's expose returns encode()).
+        return _FileStream(disk_path)
 
     def _isFilepathOrphaned(self, filepath, exclude_message_id=None, exclude_drive_file_id=None):
         """

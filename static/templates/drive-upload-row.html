@@ -1,0 +1,7 @@
+<div class="drive-upload-row ${element.state}" data-upload-key="${element.key}">
+    <div class="drive-upload-line">
+        <span class="drive-upload-name" title="${escapeHTML(element.name)}">${escapeHTML(element.name)}</span>
+        <span class="drive-upload-status">${escapeHTML(element.status)}</span>
+    </div>
+    ${element.state === 'uploading' ? `<div class="drive-upload-bar" role="progressbar" aria-valuenow="${element.percent}" aria-valuemin="0" aria-valuemax="100"><span style="width:${element.percent}%"></span></div>` : ''}
+</div>

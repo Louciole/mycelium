@@ -1,0 +1,13 @@
+<section id="drive-uploads" class="drive-uploads${element.collapsed ? ' collapsed' : ''}" role="status" aria-live="polite">
+    <header class="drive-uploads-head">
+        <span class="drive-uploads-title">${escapeHTML(element.title)}</span>
+        <button type="button" class="drive-uploads-btn" onclick="toggleDriveUploads()" title="${element.collapsed ? _t('Expand') : _t('Collapse')}">
+            <img class="icon" src="/static/icons/material/${element.collapsed ? 'up' : 'down'}.svg" alt=""/>
+        </button>
+        ${element.active ? '' : `<button type="button" class="drive-uploads-btn drive-uploads-close" onclick="closeDriveUploads()" title="${_t('Close')}">
+            <img class="icon" src="/static/icons/material/close.svg" alt=""/>
+        </button>`}
+    </header>
+    ${element.active ? `<div class="drive-upload-bar drive-uploads-total"><span style="width:${element.percent}%"></span></div>` : ''}
+    <div class="drive-uploads-list">${fillWith('drive-upload-row', element.rows)}</div>
+</section>

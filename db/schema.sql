@@ -472,6 +472,26 @@ create table if not exists drive_file (
     FOREIGN KEY (parent_folder) REFERENCES drive_folder(id) ON DELETE CASCADE
 );
 
+-- Resumable (chunked) drive uploads in progress (driveManager.py upload_start…).
+-- id = the random token the client holds; the bytes received so far live in
+-- <app>/uploads_tmp/<id>.part. Rows idle for 24 h are swept with their file.
+-- parent_folder has no FK: a folder deleted meanwhile is caught at finish.
+-- filepath: the blob once placed; file_id: the drive_file once finished (an
+-- open upload, file_id NULL, reserves its size against the quota).
+create table if not exists drive_upload (
+    id varchar(64) NOT NULL PRIMARY KEY,
+    drive_channel integer NOT NULL,
+    uploader integer NOT NULL,
+    filename varchar(255) NOT NULL,
+    parent_folder integer,
+    size bigint NOT NULL,
+    received bigint NOT NULL DEFAULT 0,
+    filepath text,
+    file_id bigint,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 create table if not exists call_session (
     id bigserial NOT NULL PRIMARY KEY,
     conversation_id integer NOT NULL,

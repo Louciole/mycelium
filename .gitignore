@@ -13,6 +13,7 @@ node_modules/
 yarn.lock
 .parcel-cache/
 /static/attachments/*
+/uploads_tmp/
 /static/markdown/
 /static/framework/
 /test-results/

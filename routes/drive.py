@@ -27,6 +27,33 @@ def upload_drive_file(self, drive_id, filename, file, parent_folder=None):
     return self.drive.upload_file(drive_id, filename, file, parent_folder)
 
 
+# Resumable chunked uploads (no size cap but the quota): start, then chunks in
+# order (multipart, ≤ 16 MB each), status to resume, finish. DriveManager.upload_start.
+@Server.expose
+def drive_upload_start(self, drive_id, filename, size, parent_folder=None):
+    return self.drive.upload_start(drive_id, filename, size, parent_folder)
+
+
+@Server.expose
+def drive_upload_chunk(self, upload_id, offset, length, chunk=None):
+    return self.drive.upload_chunk(upload_id, offset, length, chunk)
+
+
+@Server.expose
+def drive_upload_status(self, upload_id):
+    return self.drive.upload_status(upload_id)
+
+
+@Server.expose
+def drive_upload_finish(self, upload_id):
+    return self.drive.upload_finish(upload_id)
+
+
+@Server.expose
+def drive_upload_cancel(self, upload_id):
+    return self.drive.upload_cancel(upload_id)
+
+
 @Server.expose
 def list_drive(self, drive_id, folder_id=None):
     return self.drive.list_drive(drive_id, folder_id)

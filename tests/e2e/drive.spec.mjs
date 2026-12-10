@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { createHash, randomBytes } from 'node:crypto';
 import { loginUser } from './helpers/authHelpers.mjs';
 import { waitForAppReady } from './helpers/callHelpers.mjs';
 import { createServerViaUi, openServerFromSidebarById } from './helpers/serverHelpers.mjs';
@@ -355,6 +356,220 @@ test.describe('Drive — E2E', () => {
 
             await api(owner, `/delete_drive_file?file_id=${fileId}`);
             await expect(fileItem(member, fileId)).toHaveCount(0, { timeout: 10000 });
+        } finally {
+            await close();
+        }
+    });
+});
+
+// ─── Chunked uploads (driveManager.py upload_start…, drive-upload.mjs) ───────
+
+const MB = 1024 * 1024;
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/** sha256 + size of a drive file as /download_drive_file serves it. */
+const downloaded = (page, fileId) => page.evaluate(async (id) => {
+    const r = await fetch(`/download_drive_file?file_id=${id}`, { credentials: 'include' });
+    const buf = await r.arrayBuffer();
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))]
+        .map(b => b.toString(16).padStart(2, '0')).join('');
+    return { status: r.status, size: buf.byteLength, hash };
+}, fileId);
+
+/** One request of the protocol from the page: {status, text, json}. `chunk` = byte count of a part. */
+const uploadCall = (page, path, chunk = null) => page.evaluate(async ({ path, chunk }) => {
+    let body;
+    if (chunk !== null) {
+        body = new FormData();
+        body.append('chunk', new Blob([new Uint8Array(chunk).fill(0xe9)],
+            { type: 'application/octet-stream;charset=latin1' }), 'chunk');
+    }
+    const r = await fetch(path, { method: 'POST', credentials: 'include', body });
+    const text = await r.text();
+    let json = null;
+    try { json = JSON.parse(text.slice(text.indexOf('{'))); } catch (e) {}
+    return { status: r.status, text, json };
+}, { path, chunk });
+
+test.describe('Drive — chunked uploads', () => {
+    test.setTimeout(TEST_TIMEOUT);
+
+    test('a 20 MB file goes up in chunks through the UI, survives cut chunks and comes back byte-identical', async ({ page }) => {
+        const suffix = Date.now();
+        await loginUser(page, `e2e_drivechunk_${suffix}`);
+        await waitForAppReady(page);
+        const serverId = await createServerViaUi(page);
+        await openServerFromSidebarById(page, serverId);
+        const driveId = await createChannel(page, serverId, 'drive');
+        await openServer(page, serverId);
+        await openDrive(page, driveId);
+
+        // Every byte value, in no UTF-8-valid order: the multipart transport must be lossless
+        const bytes = randomBytes(20 * MB + 12345);
+        const chunks = [];
+        let cut = 0;
+        await page.route('**/drive_upload_chunk**', async (route) => {
+            const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+            chunks.push(offset);
+            if (chunks.length === 2) {
+                cut++;
+                return route.abort('connectionreset');         // lost on the way: never reached the server
+            }
+            if (chunks.length === 4) {
+                cut++;
+                await route.fetch();                            // stored by the server…
+                return route.abort('connectionreset');         // …but the answer is lost
+            }
+            return route.continue();
+        });
+
+        const filename = `gros-${suffix}.bin`;
+        await page.locator('#drive-new-btn').click();
+        const [chooser] = await Promise.all([
+            page.waitForEvent('filechooser'),
+            menuItem(page, 'Upload files').click(),
+        ]);
+        await chooser.setFiles({ name: filename, mimeType: 'application/octet-stream', buffer: bytes });
+        const card = page.locator('.drive-file-item', { hasText: filename });
+        await expect(card).toBeVisible({ timeout: 60000 });
+        const fileId = Number(await card.getAttribute('data-file-id'));
+
+        expect(cut).toBe(2);
+        // A small first chunk (1 MB) to measure the link, then bigger ones (≤ 8 MB here, on localhost)
+        expect(chunks[0]).toBe(0);
+        expect(chunks[1]).toBe(1 * MB);
+        expect(chunks[2]).toBe(chunks[1]);                       // the lost one, sent again
+        expect(chunks.filter(o => o === chunks[3])).toHaveLength(1); // answer lost, but the resync found it stored
+        expect(Math.max(...chunks.slice(1).map((o, i, a) => (a[i + 1] ?? bytes.length) - o))).toBeLessThanOrEqual(8 * MB);
+        const back = await downloaded(page, fileId);
+        expect(back).toEqual({ status: 200, size: bytes.length, hash: sha256(bytes) });
+        const usage = await json(page, `/get_storage_usage?server_id=${serverId}`);
+        expect(usage.storage_usage).toBeGreaterThanOrEqual(bytes.length);
+        await page.unroute('**/drive_upload_chunk**');
+
+        // ── Protocol rules, straight on the endpoints ─────────────────────────
+        const start = await uploadCall(page, `/drive_upload_start?drive_id=${driveId}&filename=p.bin&size=10`);
+        expect(start.status).toBe(200);
+        const id = enc(start.json.upload_id);
+        expect((await uploadCall(page, `/drive_upload_finish?upload_id=${id}`)).status).toBe(409);  // nothing yet
+        expect((await uploadCall(page, `/drive_upload_chunk?upload_id=${id}&offset=4&length=4`, 4)).status).toBe(409); // a gap
+        expect((await uploadCall(page, `/drive_upload_chunk?upload_id=${id}&offset=0&length=11`, 11)).status).toBe(400); // past the size
+        expect((await uploadCall(page, `/drive_upload_chunk?upload_id=${id}&offset=0&length=5`, 4)).status).toBe(400);   // length lies
+        expect((await uploadCall(page, `/drive_upload_chunk?upload_id=${id}&offset=0&length=6`, 6)).json).toEqual({ received: 6 });
+        expect((await uploadCall(page, `/drive_upload_chunk?upload_id=${id}&offset=0&length=6`, 6)).json).toEqual({ received: 6 }); // retry: no-op
+        expect((await uploadCall(page, `/drive_upload_status?upload_id=${id}`)).json).toEqual({ received: 6, size: 10 });
+        expect((await uploadCall(page, `/drive_upload_chunk?upload_id=${id}&offset=6&length=4`, 4)).json).toEqual({ received: 10 });
+        const done = await uploadCall(page, `/drive_upload_finish?upload_id=${id}`);
+        expect(done.status).toBe(200);
+        expect(done.json.filename).toBe('p.bin');
+        expect((await downloaded(page, done.json.file_id)).hash).toBe(sha256(Buffer.alloc(10, 0xe9)));
+        // A finish whose answer was lost is asked again: same file, not a second one
+        expect((await uploadCall(page, `/drive_upload_finish?upload_id=${id}`)).json).toEqual(done.json);
+        const listing = await json(page, `/list_drive?drive_id=${driveId}`);
+        expect(listing.files.filter(f => f.filename === 'p.bin')).toHaveLength(1);
+
+        // Names never reach the disk path; "/" is refused like elsewhere in the drive
+        expect((await uploadCall(page, `/drive_upload_start?drive_id=${driveId}&filename=${enc('../../x.bin')}&size=1`)).status).toBe(400);
+    });
+
+    test('the uploads panel follows a slow upload, then goes away', async ({ page }) => {
+        const suffix = Date.now();
+        await loginUser(page, `e2e_drivepanel_${suffix}`);
+        await waitForAppReady(page);
+        const serverId = await createServerViaUi(page);
+        await openServerFromSidebarById(page, serverId);
+        const driveId = await createChannel(page, serverId, 'drive');
+        await openServer(page, serverId);
+        await openDrive(page, driveId);
+
+        // ~400 KB/s up: a 3 MB file takes several seconds, like a phone on a poor link
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Network.enable');
+        await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 40,
+            downloadThroughput: 4 * MB, uploadThroughput: 400 * 1024 });
+
+        const filename = `lent-${suffix}.bin`;
+        await page.locator('#drive-new-btn').click();
+        const [chooser] = await Promise.all([
+            page.waitForEvent('filechooser'),
+            menuItem(page, 'Upload files').click(),
+        ]);
+        await chooser.setFiles({ name: filename, mimeType: 'application/octet-stream', buffer: randomBytes(3 * MB) });
+
+        const panel = page.locator('#drive-uploads');
+        const row = panel.locator('.drive-upload-row', { hasText: filename });
+        await expect(row).toHaveClass(/uploading/, { timeout: 5000 });
+        // The bar moves while the bytes go (not only once per chunk)
+        await page.waitForFunction(() => {
+            const v = Number(document.querySelector('#drive-uploads .drive-upload-row.uploading [role=progressbar]')?.getAttribute('aria-valuenow'));
+            return v > 0 && v < 100;
+        }, null, { timeout: 15000 });
+        await expect(row.locator('.drive-upload-status')).toContainText('/ 3 MB');
+        // No closing while it runs
+        await expect(panel.locator('.drive-uploads-close')).toHaveCount(0);
+
+        await expect(row).toHaveClass(/done/, { timeout: 60000 });
+        await expect(page.locator('.drive-file-item', { hasText: filename })).toBeVisible({ timeout: 10000 });
+        await expect(panel.locator('.drive-uploads-close')).toBeVisible();
+        await expect(panel).toHaveCount(0, { timeout: 10000 });   // all sent: it closes by itself
+        await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    });
+
+    test('an upload belongs to its uploader; the quota is checked on the declared size', async ({ browser }) => {
+        const { owner, serverId, members, close } = await setupServer(browser, 'driveupl', 1);
+        const member = members[0].page;
+        try {
+            const driveId = await createChannel(owner, serverId, 'drive');
+            const start = await uploadCall(owner, `/drive_upload_start?drive_id=${driveId}&filename=a.bin&size=4`);
+            const id = enc(start.json.upload_id);
+
+            // A member of the same server, with write access to the drive, still can't touch it
+            for (const path of [`/drive_upload_status?upload_id=${id}`, `/drive_upload_finish?upload_id=${id}`]) {
+                expect((await uploadCall(member, path)).status).toBe(404);
+            }
+            expect((await uploadCall(member, `/drive_upload_chunk?upload_id=${id}&offset=0&length=4`, 4)).status).toBe(404);
+            expect((await uploadCall(owner, `/drive_upload_status?upload_id=${id}`)).json).toEqual({ received: 0, size: 4 });
+            expect((await uploadCall(member, `/drive_upload_status?upload_id=nope`)).status).toBe(404);
+
+            // No access to a private drive → no upload in it
+            const privateDrive = await createChannel(owner, serverId, 'drive');
+            await api(owner, `/edit_channel_permissions?channelId=${privateDrive}&channelType=drive&action=togglePrivacy`);
+            expect([403, 404]).toContain((await uploadCall(member, `/drive_upload_start?drive_id=${privateDrive}&filename=a.bin&size=4`)).status);
+
+            // Open uploads reserve their size: two of 3 GB don't fit in a server's 5 GB;
+            // a cancelled one frees its share
+            const g3 = 3 * 1024 * MB;
+            const first = await uploadCall(member, `/drive_upload_start?drive_id=${driveId}&filename=a.iso&size=${g3}`);
+            expect(first.status).toBe(200);
+            const second = await uploadCall(member, `/drive_upload_start?drive_id=${driveId}&filename=b.iso&size=${g3}`);
+            expect(second.status).toBe(413);
+            expect(second.json.error).toBe('storage_quota_exceeded');
+            await uploadCall(member, `/drive_upload_cancel?upload_id=${enc(first.json.upload_id)}`);
+            expect((await uploadCall(member, `/drive_upload_status?upload_id=${enc(first.json.upload_id)}`)).status).toBe(404);
+            const third = await uploadCall(member, `/drive_upload_start?drive_id=${driveId}&filename=b.iso&size=${g3}`);
+            expect(third.status).toBe(200);
+            await uploadCall(member, `/drive_upload_cancel?upload_id=${enc(third.json.upload_id)}`);
+
+            // Access is checked on every chunk: the drive turned private, the member's upload stops
+            const later = await uploadCall(member, `/drive_upload_start?drive_id=${driveId}&filename=c.bin&size=8`);
+            const laterId = enc(later.json.upload_id);
+            expect((await uploadCall(member, `/drive_upload_chunk?upload_id=${laterId}&offset=0&length=4`, 4)).json).toEqual({ received: 4 });
+            await api(owner, `/edit_channel_permissions?channelId=${driveId}&channelType=drive&action=togglePrivacy`);
+            expect([403, 404]).toContain((await uploadCall(member, `/drive_upload_chunk?upload_id=${laterId}&offset=4&length=4`, 4)).status);
+            await api(owner, `/edit_channel_permissions?channelId=${driveId}&channelType=drive&action=togglePrivacy`);
+
+            // Over the quota (5 GB for a server): refused before a byte is sent…
+            const big = await uploadCall(member, `/drive_upload_start?drive_id=${driveId}&filename=big.iso&size=${6 * 1024 * MB}`);
+            expect(big.status).toBe(413);
+            expect(big.json.error).toBe('storage_quota_exceeded');
+            // …and the client rejects with Error("quota"), after the quota message
+            const err = await member.evaluate(async (driveId) => {
+                const { uploadSingleDriveFile } = await import('/static/servers/drive-upload.mjs');
+                const huge = { name: 'big.iso', size: 6 * 1024 ** 3, slice: () => { throw new Error('sliced'); } };
+                try { await uploadSingleDriveFile(huge, driveId, null); return 'resolved'; }
+                catch (e) { return e.message; }
+            }, driveId);
+            expect(err).toBe('quota');
         } finally {
             await close();
         }

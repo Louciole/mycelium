@@ -16,7 +16,7 @@
 // Changing these bytes makes the browser/WebView re-install the worker and drop
 // older caches — that is the self-updating "patch" loop.
 
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL = `mycelium-shell-${VERSION}`;
 
 // Minimal: only what the app needs to boot. Everything else is runtime-cached.
@@ -129,7 +129,10 @@ async function uploadedImage(event, req, url) {
             // Only an image is kept. Anything else — /attachment refusing (access revoked:
             // 403) or sending to the login page (logged out), a deleted file — drops the
             // copy, so it isn't shown again.
-            if (res.ok && (res.headers.get('content-type') || '').startsWith('image/')) cache.put(req.url, res.clone());
+            // (Uploads are stored under a hash with no extension: the content site types
+            // them application/octet-stream. The request is an <img>, so that's an image;
+            // what must not be kept is a login page — text/html.)
+            if (res.ok && /^(image\/|application\/octet-stream)/.test(res.headers.get('content-type') || '')) cache.put(req.url, res.clone());
             else if (res.status !== 0 && res.status < 500) cache.delete(req.url);
             return res;
         })
