@@ -32,6 +32,11 @@ staging_psql() {
     -U "$DB_USER" -v ON_ERROR_STOP=1 -q "$@"
 }
 
+# Where the e2e data dumps live (one `vesta db dump` per commit: <sha>/{db.dump,uniauth.dump,
+# files.tar}); `released` is a symlink to the dump of the commit running in production.
+# Outside APP_DIR: the deploy's rsync --delete must not touch it.
+: "${DUMPS_DIR:=/opt/mycelium-staging-dumps}"
+
 # The databases `vesta db rebuild` really drops are the ones named in the staging config,
 # not $DB/$AUTH_DB above: refuse unless both contain "staging".
 check_staging_ini_dbs() {

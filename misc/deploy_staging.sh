@@ -33,13 +33,26 @@ fi
 # ---- 4. databases + demo data, restart -----------------------------------
 # nginx serves static/ and the uploads from $APP_DIR itself (misc/nginx_staging, [PATH]):
 # nothing to publish.
-bash "$APP_DIR/misc/staging_reset_db.sh"
+# Once the project ships migrations (db/migrations) AND a dump of the commit running in
+# production exists, staging is restored from that dump instead of reset: the new code is
+# tested on the data the last release left, after its migrations ran. Otherwise: the demo data.
+SMOKE_DEMO=1   # does the database hold the demo account? (the smoke test logs in with it)
+if [ -d "$APP_DIR/db/migrations" ] && [ -d "$DUMPS_DIR/released" ]; then
+  SMOKE_DEMO=0   # the dump is what an e2e run left: no demo account
+  bash "$APP_DIR/misc/staging_restore.sh" "$DUMPS_DIR/released"
+  # the dump has the OLD schema: migrate it (timed: a migration over 30 s on this data fails
+  # the deploy), then restart so the app sees the new one
+  (cd "$APP_DIR" && source venv/bin/activate && vesta migrate apply --max-seconds 30)
+  $SYSTEMCTL restart "$SERVICE"
+else
+  bash "$APP_DIR/misc/staging_reset_db.sh"
+fi
 
 # What staging runs: the e2e job checks it is still the commit it was started for
 echo "${1:-$(git -C "$SRC" rev-parse HEAD 2>/dev/null || echo unknown)}" > "$APP_DIR/REVISION"
 
 # ---- 5. does it answer, with its demo data? ------------------------------
-bash "$APP_DIR/misc/staging_smoke.sh"
+SMOKE_DEMO="$SMOKE_DEMO" bash "$APP_DIR/misc/staging_smoke.sh"
 
 echo ">> deployed: $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "${1:-?}")"
 
@@ -49,6 +62,9 @@ echo ">> deployed: $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "$
 #   sudo mkdir -p /opt/mycelium-staging /etc/mycelium
 #   sudo chown -R gitlab-runner:gitlab-runner /opt/mycelium-staging
 #   sudo chmod 755 /opt/mycelium-staging   # nginx (www-data) walks it to static/
+#
+#   # where the e2e data dumps live (misc/staging_dump.sh), outside APP_DIR: rsync --delete spares it
+#   sudo mkdir -p /opt/mycelium-staging-dumps && sudo chown gitlab-runner:gitlab-runner /opt/mycelium-staging-dumps
 #
 #   # the staging config (secrets) — see misc/staging.ini.example
 #   sudo install -m 600 -o gitlab-runner misc/staging.ini.example /etc/mycelium/staging.ini

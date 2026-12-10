@@ -1,11 +1,26 @@
 [Unit]
-Description=[NAME] : a shitty Discord clone by Lou !
-After=multi-user.target
+Description=[NAME], your home on the internet.
+After=network-online.target postgresql.service
+Wants=network-online.target
+
 [Service]
 Type=simple
-Restart=always
+# [USER]: [server] SERVICE_USER (production: mycelium, who owns ROOT/shared, never the releases)
+User=[USER]
+# Production: `vesta service setup` run from /opt/mycelium/current, so [PATH] follows every
+# release `vesta deploy` switches to
+WorkingDirectory=[PATH]
 ExecStart=[PATH]/venv/bin/python [PATH]/server.py
-KillSignal=SIGINT
-ExecStopPost=killPort [SERV-PORT]
+Restart=always
+KillSignal=SIGKILL
+# a safety net: the app's ports are free once stopped ("-": fuser exits 1 when nothing holds one)
+ExecStopPost=-/usr/bin/fuser -k [SERV-PORT]/tcp [WS-PORT]/tcp
+# uploads must stay readable by nginx (www-data)
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
 [Install]
 WantedBy=multi-user.target

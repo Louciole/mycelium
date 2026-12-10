@@ -16,7 +16,7 @@
 // Changing these bytes makes the browser/WebView re-install the worker and drop
 // older caches — that is the self-updating "patch" loop.
 
-const VERSION = 'v6';
+const VERSION = 'v7';
 const SHELL = `mycelium-shell-${VERSION}`;
 
 // Minimal: only what the app needs to boot. Everything else is runtime-cached.
@@ -29,6 +29,8 @@ const SHELL_ASSETS = [
     '/static/style.css',
     '/static/workspaces/spreadsheet.css',
     // templates loaded unconditionally during boot (see main.mjs):
+    '/static/templates/friends.html',
+    '/static/templates/main-friend.html',
     '/static/templates/profile-info.html',
     '/static/templates/create-poll.html',
     '/static/templates/create-block.html',

@@ -12,7 +12,7 @@ Restart=always
 WorkingDirectory=/opt/mycelium-staging
 ExecStart=/opt/mycelium-staging/venv/bin/python /opt/mycelium-staging/server.py
 KillSignal=SIGINT
-# prod uses ExecStopPost=killPort [SERV-PORT]; staging's port lives in
+# prod uses ExecStopPost=-/usr/bin/fuser -k <port>/tcp; staging's port lives in
 # /etc/mycelium/staging.ini ([server] PORT) — keep it distinct from prod.
 
 [Install]

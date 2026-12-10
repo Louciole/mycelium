@@ -5,6 +5,9 @@
 #     skipped on purpose: it may challenge or rate-limit curl, which says nothing about a deploy.
 #   - through the public URL (a warning only): the whole path, Cloudflare included.
 #   misc/staging_smoke.sh
+# SMOKE_DEMO=0 (a database restored from an e2e dump, which has no demo account): the app
+# answers, and the login endpoint reaches the databases without a server error (a bad
+# password is the expected answer). Nothing else is assumed about the data.
 set -euo pipefail
 source "$(dirname "$0")/staging_env.sh"
 HOST="${STAGING_URL#https://}"
@@ -24,6 +27,11 @@ check() {
     [ "$i" = 60 ] && { echo "!! $base still answers '$code' after 60 tries"; return 1; }
     sleep 2
   done
+  if [ "${SMOKE_DEMO:-1}" = 0 ]; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "${AUTH[@]}" "$@" -X POST "$base/login" --get \
+      --data-urlencode "email=smoke@invalid.test" --data-urlencode "password=not-a-password" || true)"
+    case "$code" in 2??|3??|4??) return 0 ;; *) echo "!! login endpoint answers '$code' (server error?)"; return 1 ;; esac
+  fi
   answer="$(curl -s --max-time 20 -D "$HDR" "${AUTH[@]}" "$@" -X POST "$base/login" --get \
     --data-urlencode "email=test@test.com" --data-urlencode "password=azertyiop")"
   [ "$(echo "$answer" | tr -d '[:space:]"')" = ok ] || { echo "!! demo login failed: ${answer:0:200}"; return 1; }
