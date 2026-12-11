@@ -1,4 +1,4 @@
-vesta-web>=1.3.8
+vesta-web>=1.3.9
 requests
 firebase-admin
 psutil
