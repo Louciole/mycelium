@@ -9,10 +9,10 @@ import {
     editSpreadsheetCell,
     getSpreadsheetCellDisplayValue,
     getSpreadsheetCellEvaluatedValue,
-    getSpreadsheetCellRawValue,
     openNoteChannel,
     reloadAndNavigateToNoteChannel,
     waitForNoteChannelLoaded,
+    waitForSpreadsheetCellRaw,
     waitForSpreadsheetCellValue,
     waitForSpreadsheetLoaded,
 } from './helpers/workspaceHelpers.mjs';
@@ -82,10 +82,8 @@ test.describe('Spreadsheet - E2E', () => {
         expect(Number(b2Evaluated)).toBe(50);
 
         // Verify the raw formulas are stored correctly
-        const a2Raw = await getSpreadsheetCellRawValue(pageA, blockUuid, 'A2');
-        const b2Raw = await getSpreadsheetCellRawValue(pageA, blockUuid, 'B2');
-        expect(a2Raw).toBe('=A1+B1');
-        expect(b2Raw).toBe('=A1*B1');
+        await waitForSpreadsheetCellRaw(pageA, blockUuid, 'A2', '=A1+B1');
+        await waitForSpreadsheetCellRaw(pageA, blockUuid, 'B2', '=A1*B1');
 
         // 8) Test Escape cancels an edit without saving
         const cellSel = `#sheet-${blockUuid} .sheet-cell[data-ref="B3"]`;
@@ -94,8 +92,7 @@ test.describe('Spreadsheet - E2E', () => {
         await pageA.locator(`#sheet-input-${blockUuid}`).fill('SHOULD NOT SAVE');
         await cancelSpreadsheetCellEdit(pageA, blockUuid);
 
-        const b3Raw = await getSpreadsheetCellRawValue(pageA, blockUuid, 'B3');
-        expect(b3Raw).toBeNull(); // Escape should have discarded the value
+        await waitForSpreadsheetCellRaw(pageA, blockUuid, 'B3', null); // Escape should have discarded the value
 
         // ─── Phase 3: Persistence after full page reload ──────────────────────────
 
@@ -108,12 +105,10 @@ test.describe('Spreadsheet - E2E', () => {
         await waitForSpreadsheetCellValue(pageA, blockUuid, 'B2', 50);
 
         // Formula source must still be the raw formula, not the computed value
-        const a2RawAfterReload = await getSpreadsheetCellRawValue(pageA, blockUuid, 'A2');
-        expect(a2RawAfterReload).toBe('=A1+B1');
+        await waitForSpreadsheetCellRaw(pageA, blockUuid, 'A2', '=A1+B1');
 
         // Escaped value must still be absent
-        const b3RawAfterReload = await getSpreadsheetCellRawValue(pageA, blockUuid, 'B3');
-        expect(b3RawAfterReload).toBeNull();
+        await waitForSpreadsheetCellRaw(pageA, blockUuid, 'B3', null);
 
         // ─── Phase 4: Live-update — second context sees data and new edits ─────────
 
@@ -151,5 +146,37 @@ test.describe('Spreadsheet - E2E', () => {
         // ─── Cleanup ──────────────────────────────────────────────────────────────
         await contextA.close();
         await contextB.close();
+    });
+
+    // Regression (flaky on staging): the note editor re-renders a block (a reload catching up, a remote op) and
+    // mounts it again. That used to replace the loaded view with a new, empty one while its request was in flight.
+    test('A re-rendered note block keeps its loaded spreadsheet view', async ({ page }) => {
+        await loginUser(page, `e2esheetremount_${Date.now()}`);
+        await waitForAppReady(page);
+        const serverId = await createServerViaUi(page);
+        await openServerFromSidebarById(page, serverId);
+        const channelId = await createNoteChannelViaUi(page);
+        await openNoteChannel(page, channelId);
+        await waitForNoteChannelLoaded(page, channelId);
+        const blockUuid = await createSpreadsheetBlock(page, channelId);
+        await editSpreadsheetCell(page, blockUuid, 'A1', '10');
+        await editSpreadsheetCell(page, blockUuid, 'A2', '=A1+1');
+        await waitForSpreadsheetCellValue(page, blockUuid, 'A2', 11);
+
+        // A slow server (staging behind a CDN): the read a NEW view would start stays pending for 3 s.
+        await page.route('**/get_spreadsheet_content*', async (route) => {
+            await new Promise((r) => setTimeout(r, 3000));
+            await route.continue();
+        });
+        const result = await page.evaluate(async (uuid) => {
+            const before = window.global.state.spreadsheetViews[uuid];
+            window.global.state.noteEditor.reorderDOM();   // re-render + mount every block again
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const after = window.global.state.spreadsheetViews[uuid];
+            return { sameView: after === before, id: after?.id ?? null, a2: after?.cells?.A2 ?? null,
+                painted: !!document.querySelector(`#sheet-${uuid} .sheet-table`) };
+        }, blockUuid);
+        expect(result).toEqual({ sameView: true, id: expect.any(Number), a2: '=A1+1', painted: true });
+        await page.unroute('**/get_spreadsheet_content*');
     });
 });

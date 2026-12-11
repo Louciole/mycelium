@@ -239,6 +239,23 @@ export async function getSpreadsheetCellRawValue(page, blockUuid, ref) {
 }
 
 /**
+ * Polls until the sheet is LOADED (its view has an id) and the cell's raw value (formula or text) equals `expected`.
+ * `expected === null` means "empty": only accepted from a loaded sheet, never from a view still waiting for its data
+ * (the note editor may swap the view for a new, empty one while it loads — reading it then proves nothing).
+ */
+export async function waitForSpreadsheetCellRaw(page, blockUuid, ref, expected) {
+    await page.waitForFunction(
+        ({ uuid, cellRef, expected }) => {
+            const view = window.global?.state?.spreadsheetViews?.[uuid];
+            if (!view || view.id === undefined || view.id === null) return false;
+            return (view.cells?.[cellRef] ?? null) === expected;
+        },
+        { uuid: blockUuid, cellRef: ref, expected },
+        { timeout: 10000 }
+    );
+}
+
+/**
  * Returns the evaluated result for a cell from global state.
  * Returns null if not set.
  */

@@ -1601,6 +1601,20 @@ onTablesChanged((changed) => {
 })
 
 export function mountSpreadsheet(blockUuid, channelId, containerEl, convId = null) {
+    // The note editor gives a block a new container whenever it re-renders it. A sheet already loaded keeps its
+    // view - a new one starts empty ({} cells, no id) until its request is answered, and whoever reads the
+    // registered view meanwhile (a sibling sheet's formula, a test) finds nothing. The sheet is painted at once
+    // from what it holds, then read again quietly for what it may have missed.
+    const loaded = global.state.spreadsheetViews[blockUuid]
+    if (loaded && loaded.id !== undefined && loaded.id !== null
+        && String(loaded.channelId) === String(channelId) && (loaded.convId ?? null) === (convId ?? null)) {
+        loaded.containerEl = containerEl
+        const container = containerEl.querySelector('.spreadsheet-view') || containerEl
+        loaded._viewEl = container
+        container.innerHTML = loaded.render()
+        loaded.resync()
+        return loaded
+    }
     const view = new SpreadsheetView(blockUuid, channelId, containerEl, convId)
     global.state.spreadsheetViews[blockUuid] = view
     return view
