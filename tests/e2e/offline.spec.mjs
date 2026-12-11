@@ -24,11 +24,33 @@ async function registerServiceWorker(page) {
     });
 }
 
+// TEMPORARY diagnostic (staging offline failure): what the page and its IndexedDB snapshot hold.
+async function snapshotInfo(page, label) {
+    const info = await page.evaluate(async () => {
+        const out = { cookie: document.cookie, url: location.href, servers: Object.keys(window.global?.servers || {}) };
+        try {
+            const db = await new Promise((res, rej) => { const r = indexedDB.open('mycelium'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+            if (db.objectStoreNames.contains('global')) {
+                const store = db.transaction('global').objectStore('global');
+                const keys = await new Promise((res) => { const r = store.getAllKeys(); r.onsuccess = () => res(r.result); });
+                out.idbKeys = keys;
+                out.idbServers = {};
+                for (const k of keys) out.idbServers[k] = await new Promise((res) => { const r = store.get(k); r.onsuccess = () => res(Object.keys(r.result?.servers || {})); });
+            } else out.idbKeys = 'no store';
+            db.close();
+        } catch (e) { out.idbError = String(e); }
+        return out;
+    }).catch((e) => ({ error: String(e) }));
+    console.log(`[offline diag] ${label}: ${JSON.stringify(info)}`);
+}
+
 test.describe('Offline mode - E2E', () => {
     test.setTimeout(TEST_TIMEOUT);
 
     test('App boots offline from the snapshot and shows cached data', async ({ page, context }) => {
         const suffix = Date.now();
+        // TEMPORARY diagnostic: uncaught errors of the page (a boot that dies before the snapshot is read)
+        page.on('pageerror', (e) => console.log(`[offline diag] pageerror: ${e.message}`));
 
         // 1) Log in and register the service worker, then reload ONCE while online
         //    so the page becomes SW-controlled and the shell is cached.
@@ -56,6 +78,7 @@ test.describe('Offline mode - E2E', () => {
         await page.evaluate(() => window.saveSnapshot());
         // Let the IndexedDB write settle.
         await page.waitForTimeout(500);
+        await snapshotInfo(page, 'before offline');
 
         // 4) GO OFFLINE and cold-reload.
         await context.setOffline(true);
@@ -72,6 +95,7 @@ test.describe('Offline mode - E2E', () => {
         await expect(page.locator('body')).toHaveClass(/offline/);
         await expect(page.locator('#offline-banner')).toBeVisible();
 
+        await snapshotInfo(page, 'after offline reload');
         // 6) Snapshot rehydrated: the created server is present in global state.
         const serverPresent = await page.evaluate((id) => {
             return Object.values(window.global?.servers || {})
