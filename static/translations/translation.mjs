@@ -10,10 +10,16 @@ export async function initTranslations(){
         pack = await import("/static/translations/" + global.settings.lang + ".mjs")
     } catch (e) {
         global.settings.lang = "en"
-        pack = await import("/static/translations/" + global.settings.lang + ".mjs")
+        try {
+            pack = await import("/static/translations/" + global.settings.lang + ".mjs")
+        } catch (e2) {
+            // Offline with no pack in the cache: keys show as-is rather than stopping the whole boot
+            // (the snapshot is read after this).
+            console.error("[i18n] no language pack available", e2)
+        }
     }
 
-    global.i18n = pack.lang
+    global.i18n = pack?.lang ?? {}
 }
 
 function setLang(code){

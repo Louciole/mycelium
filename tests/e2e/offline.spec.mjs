@@ -24,24 +24,19 @@ async function registerServiceWorker(page) {
     });
 }
 
-// TEMPORARY diagnostic (staging offline failure): what the page and its IndexedDB snapshot hold.
-async function snapshotInfo(page, label) {
-    const info = await page.evaluate(async () => {
-        const out = { cookie: document.cookie, url: location.href, servers: Object.keys(window.global?.servers || {}) };
+/** The accounts' snapshot keys in IndexedDB, with the server ids each holds (null while the DB/store is not there yet). */
+async function readSnapshots(page) {
+    return page.evaluate(async () => {
+        const db = await new Promise((res, rej) => { const r = indexedDB.open('mycelium'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
         try {
-            const db = await new Promise((res, rej) => { const r = indexedDB.open('mycelium'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-            if (db.objectStoreNames.contains('global')) {
-                const store = db.transaction('global').objectStore('global');
-                const keys = await new Promise((res) => { const r = store.getAllKeys(); r.onsuccess = () => res(r.result); });
-                out.idbKeys = keys;
-                out.idbServers = {};
-                for (const k of keys) out.idbServers[k] = await new Promise((res) => { const r = store.get(k); r.onsuccess = () => res(Object.keys(r.result?.servers || {})); });
-            } else out.idbKeys = 'no store';
-            db.close();
-        } catch (e) { out.idbError = String(e); }
-        return out;
-    }).catch((e) => ({ error: String(e) }));
-    console.log(`[offline diag] ${label}: ${JSON.stringify(info)}`);
+            if (!db.objectStoreNames.contains('global')) return null;
+            const store = db.transaction('global').objectStore('global');
+            const keys = await new Promise((res) => { const r = store.getAllKeys(); r.onsuccess = () => res(r.result); });
+            const out = {};
+            for (const k of keys) out[k] = await new Promise((res) => { const r = store.get(k); r.onsuccess = () => res(Object.keys(r.result?.servers || {}).map(Number)); });
+            return out;
+        } finally { db.close(); }
+    });
 }
 
 test.describe('Offline mode - E2E', () => {
@@ -49,8 +44,9 @@ test.describe('Offline mode - E2E', () => {
 
     test('App boots offline from the snapshot and shows cached data', async ({ page, context }) => {
         const suffix = Date.now();
-        // TEMPORARY diagnostic: uncaught errors of the page (a boot that dies before the snapshot is read)
-        page.on('pageerror', (e) => console.log(`[offline diag] pageerror: ${e.message}`));
+        // An offline boot must not throw: an uncaught error before the snapshot is read is what failed on staging.
+        const pageErrors = [];
+        page.on('pageerror', (e) => pageErrors.push(e.message + ' @ ' + (e.stack || '').split('\n').slice(1, 4).join(' | ')));
 
         // 1) Log in and register the service worker, then reload ONCE while online
         //    so the page becomes SW-controlled and the shell is cached.
@@ -74,18 +70,20 @@ test.describe('Offline mode - E2E', () => {
         const messageText = `offline-msg-${suffix}`;
         await sendMessageInActiveConversation(page, messageText);
 
-        // 3) Force a snapshot of global now that it holds the server + message.
-        await page.evaluate(() => window.saveSnapshot());
-        // Let the IndexedDB write settle.
-        await page.waitForTimeout(500);
-        await snapshotInfo(page, 'before offline');
+        // 3) Snapshot through the real trigger (the page being hidden/closed) — not a hand-made saveSnapshot() —
+        //    and wait for it to be in IndexedDB rather than sleeping.
+        await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+        await expect.poll(async () => Object.values((await readSnapshots(page)) || {}).flat(), { timeout: 5000 })
+            .toContain(Number(serverId));
 
         // 4) GO OFFLINE and cold-reload.
         await context.setOffline(true);
         await page.reload();
         await page.waitForURL('**/channels**', { timeout: 15000 });
 
-        // 5) The app must become ready WITHOUT a websocket (offline boot path).
+        // 5) The app must boot from the snapshot WITHOUT a websocket. `_ready` alone proves nothing (a 10 s fallback
+        //    timer sets it too): the snapshot must have been read, and the servers painted from it.
+        await page.waitForFunction(() => window.global?.state?.snapshotHydrated === true, null, { timeout: 15000 });
         await page.waitForFunction(() => window.global?.state?._ready === true, null, { timeout: 15000 });
 
         // Loading screen is gone.
@@ -95,7 +93,6 @@ test.describe('Offline mode - E2E', () => {
         await expect(page.locator('body')).toHaveClass(/offline/);
         await expect(page.locator('#offline-banner')).toBeVisible();
 
-        await snapshotInfo(page, 'after offline reload');
         // 6) Snapshot rehydrated: the created server is present in global state.
         const serverPresent = await page.evaluate((id) => {
             return Object.values(window.global?.servers || {})
@@ -116,6 +113,8 @@ test.describe('Offline mode - E2E', () => {
             return false;
         }, messageText);
         expect(messagePersisted).toBe(true);
+
+        expect(pageErrors, 'the offline boot threw').toEqual([]);
 
         // Restore connectivity for any teardown.
         await context.setOffline(false);
@@ -176,29 +175,27 @@ test.describe('Offline mode - E2E', () => {
         }
     });
 
-    test('Logout clears the offline snapshot', async ({ page }) => {
+    test('Logout clears the offline snapshot of that account only', async ({ page }) => {
         const suffix = Date.now();
         await loginUser(page, `e2e_offline_clr_${suffix}`);
         await waitForAppReady(page);
 
-        // Write a snapshot, confirm it exists.
+        const account = await page.evaluate(() => /(?:^|;\s*)auth=(\d+)/.exec(document.cookie)?.[1]);
+        expect(account).toBeTruthy();
+        // Another account's record on the same device must survive this one's logout.
+        await page.evaluate(async () => {
+            const db = await new Promise((res) => { const r = indexedDB.open('mycelium'); r.onsuccess = () => res(r.result); });
+            await new Promise((res) => { const tx = db.transaction('global', 'readwrite'); tx.objectStore('global').put({ _v: 1, servers: {} }, 'snapshot:424242'); tx.oncomplete = res; });
+            db.close();
+        });
+
         await page.evaluate(() => window.saveSnapshot());
-        await page.waitForTimeout(300);
+        await expect.poll(async () => Object.keys((await readSnapshots(page)) || {}), { timeout: 5000 })
+            .toEqual(expect.arrayContaining([`snapshot:${account}`, 'snapshot:424242']));
 
-        const existsBefore = await page.evaluate(async () => {
-            const dbs = (await indexedDB.databases?.()) || [];
-            return dbs.some((d) => d.name === 'mycelium');
-        });
-        expect(existsBefore).toBe(true);
-
-        // Clear (what logout does) and confirm it's gone — no private data left behind.
-        await page.evaluate(() => window.clearSnapshot());
-        await page.waitForTimeout(300);
-
-        const existsAfter = await page.evaluate(async () => {
-            const dbs = (await indexedDB.databases?.()) || [];
-            return dbs.some((d) => d.name === 'mycelium');
-        });
-        expect(existsAfter).toBe(false);
+        // What logout does (main.mjs wraps clearSnapshot): this account's key goes, the other stays.
+        await page.evaluate((a) => window.clearSnapshot(a), account);
+        await expect.poll(async () => Object.keys((await readSnapshots(page)) || {}), { timeout: 5000 })
+            .toEqual(['snapshot:424242']);
     });
 });

@@ -16,7 +16,7 @@
 // Changing these bytes makes the browser/WebView re-install the worker and drop
 // older caches — that is the self-updating "patch" loop.
 
-const VERSION = 'v7';
+const VERSION = 'v8';
 const SHELL = `mycelium-shell-${VERSION}`;
 
 // Minimal: only what the app needs to boot. Everything else is runtime-cached.
@@ -39,6 +39,28 @@ const SHELL_ASSETS = [
     '/static/templates/block-picker-option.html',
     '/static/templates/cb-glyph.html',
     '/static/templates/poll-voters.html',
+    // templates the boot paints the sidebars/home with from the snapshot (measured: every /static/templates/ request
+    // of a boot with a snapshot). Offline they must not depend on an earlier online visit having cached them.
+    '/static/templates/server-icon.html',
+    '/static/templates/column-perso.html',
+    '/static/templates/privateMessage.html',
+    '/static/templates/conversation_element.html',
+    '/static/templates/friendCard.html',
+    '/static/templates/offlineNotif.html',
+    '/static/templates/device-account-item.html',
+    '/static/templates/device-accounts-hover.html',
+    '/static/templates/menu-custom-status.html',
+    '/static/templates/emoji-board.html',
+    '/static/templates/emoji-cat.html',
+    '/static/templates/scroll-emoji.html',
+    '/static/templates/role-element-modale.html',   // filled in by profile-info.html once a server is open
+    // language packs: main.mjs awaits one (dynamic import) before it reads the offline snapshot
+    '/static/translations/translation.mjs',
+    '/static/translations/br.mjs',
+    '/static/translations/de.mjs',
+    '/static/translations/en.mjs',
+    '/static/translations/eo.mjs',
+    '/static/translations/fr.mjs',
 ];
 
 self.addEventListener('install', (event) => {

@@ -21,7 +21,7 @@ import {addElement, deleteElement, pushElement, setElement, updateElement} from 
 import {xhr, escapeHTML} from "./framework/templating.mjs";
 import {initTranslations} from "./translations/translation.mjs";
 import {initConnectivity} from "/static/framework/connectivity.mjs";
-import {loadSnapshot, saveSnapshot, configurePersistence} from "/static/framework/persistence.mjs";
+import {loadSnapshot, saveSnapshot, configurePersistence, armSnapshots} from "/static/framework/persistence.mjs";
 import {clearNotesCache} from "/static/workspaces/noteSync.mjs";
 import CallManager from "/static/webrtc.mjs";
 import {} from "/static/voiceSettings.mjs"; // Settings › Voix & Vidéo (devices, volumes, voice detection)
@@ -1096,6 +1096,7 @@ printWatermark("Mycelium@carbonlab.dev", "https://github.com/Louciole/mycelium")
 configurePersistence({
     keys: ['user', 'users', 'servers', 'convs', 'privateConvs', 'forums'],
     dbName: 'mycelium',
+    version: 1,   // bump when the shape of one of these subtrees changes (older snapshots are then dropped)
 })
 // Logout wipes the account's snapshot (account deletion: every snapshot): its notes' cache
 // goes with it, the other accounts of the device keep theirs (noteSync.mjs)
@@ -1110,30 +1111,46 @@ initConnectivity({ bannerText: 'Hors-ligne — données enregistrées' })
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveSnapshot() })
 window.addEventListener('pagehide', saveSnapshot)
 
-await initTranslations()
-// Static markup in main.html isn't a template: translate the elements marked data-i18n.
-document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = _t(el.textContent.trim()) })
-goTo('content',"friends",undefined,true,()=>{goTo('friends-block','main-friend')})
-loadTemplate("profile-info.html")
-loadTemplate("create-poll.html")
-loadTemplate("create-block.html")
-loadTemplate("poll-voters.html")
+// A boot step that needs the network or the offline cache (language pack, templates) must never stop the
+// boot: what follows (reading the snapshot, painting from it) is exactly what makes the app usable offline.
+async function bootStep(label, step) {
+    try { return await step() }
+    catch (e) { console.error(`[boot] ${label} failed`, e) }
+}
 
-// Local-first paint: rehydrate global from the last snapshot so a cold start
-// (notably offline) shows servers/convs immediately, before any network call.
+// Local-first: read the last snapshot FIRST, before anything that can fail offline, and put it in global.
 const _snapshot = await loadSnapshot()
 if (_snapshot) {
     for (const k in _snapshot) global[k] = _snapshot[k]
     if (global.user?.id) global.users[global.user.id] = global.user
-    setElement('global.servers', global.servers || {})
-    loadConvs(true)    // local-first paint of the DM sidebar from the snapshot (no fetch)
+    armSnapshots()   // global now holds real data: leaving the page may save it again
+}
+global.state.snapshotHydrated = !!_snapshot
+
+await bootStep('translations', initTranslations)
+// Static markup in main.html isn't a template: translate the elements marked data-i18n.
+await bootStep('data-i18n', () => document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = _t(el.textContent.trim()) }))
+await bootStep('friends page', () => goTo('content',"friends",undefined,true,()=>{goTo('friends-block','main-friend')}))
+for (const template of ["profile-info.html", "create-poll.html", "create-block.html", "poll-voters.html"]) {
+    await bootStep(template, () => loadTemplate(template))
+}
+
+// Paint from the snapshot so a cold start (notably offline) shows servers/convs immediately, before any network call.
+if (_snapshot) {
+    await bootStep('snapshot paint', () => {
+        setElement('global.servers', global.servers || {})
+        loadConvs(true)    // local-first paint of the DM sidebar from the snapshot (no fetch)
+    })
     markReady()
     initWebSockets()   // idempotent; reconnects when the network returns
 }
 // Offline (the browser says so, or the server can't be reached): no socket will come to reveal
 // the UI, it shows at once (with a snapshot, it already does)
 if (global.state.offline) markReady()
-bootServers.then(reached => { if (!reached) markReady() })
+bootServers.then(reached => {
+    if (!reached) markReady()
+    else armSnapshots()   // fresh data is in global (first login on this device: no snapshot to read)
+})
 
 // Network bootstrap (always): refreshes the cache paint when online, fails
 // silently when offline.
