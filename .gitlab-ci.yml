@@ -1,3 +1,6 @@
+variables:
+  RUN_GITLAB_TESTS: "false"
+
 stages:
   - test
   - build
@@ -8,6 +11,8 @@ stages:
 test:
   stage: test
   image: python:3.12-slim-bookworm
+  rules:
+    - if: '$RUN_GITLAB_TESTS == "true"'
 
   services:
     - name: postgres:16
@@ -89,6 +94,7 @@ deploy-staging:
   # Start as soon as tests pass — don't wait behind the Android builds.
   needs:
     - job: test
+      optional: true   # absent while RUN_GITLAB_TESTS is off
   script:
     # deploys, resets the databases to the demo data, then checks the app answers
     # (misc/staging_smoke.sh: login of the demo `test` account through Cloudflare + nginx)

@@ -16,7 +16,7 @@
 // Changing these bytes makes the browser/WebView re-install the worker and drop
 // older caches — that is the self-updating "patch" loop.
 
-const VERSION = 'v8';
+const VERSION = 'v9';
 const SHELL = `mycelium-shell-${VERSION}`;
 
 // Minimal: only what the app needs to boot. Everything else is runtime-cached.
@@ -28,32 +28,9 @@ const SHELL_ASSETS = [
     '/static/main.html',
     '/static/style.css',
     '/static/workspaces/spreadsheet.css',
-    // templates loaded unconditionally during boot (see main.mjs):
-    '/static/templates/friends.html',
-    '/static/templates/main-friend.html',
-    '/static/templates/profile-info.html',
-    '/static/templates/create-poll.html',
-    '/static/templates/create-block.html',
-    '/static/templates/block-picker-category.html',   // filled in by create-block.html
-    '/static/templates/block-picker-section.html',
-    '/static/templates/block-picker-option.html',
-    '/static/templates/cb-glyph.html',
-    '/static/templates/poll-voters.html',
-    // templates the boot paints the sidebars/home with from the snapshot (measured: every /static/templates/ request
-    // of a boot with a snapshot). Offline they must not depend on an earlier online visit having cached them.
-    '/static/templates/server-icon.html',
-    '/static/templates/column-perso.html',
-    '/static/templates/privateMessage.html',
-    '/static/templates/conversation_element.html',
-    '/static/templates/friendCard.html',
-    '/static/templates/offlineNotif.html',
-    '/static/templates/device-account-item.html',
-    '/static/templates/device-accounts-hover.html',
-    '/static/templates/menu-custom-status.html',
-    '/static/templates/emoji-board.html',
-    '/static/templates/emoji-cat.html',
-    '/static/templates/scroll-emoji.html',
-    '/static/templates/role-element-modale.html',   // filled in by profile-info.html once a server is open
+    // every template, in one asset (Vesta's /templates, read at boot by framework/templating.mjs): the
+    // synchronous template loads can't be served by this worker, so they read that bundle from memory
+    '/templates',
     // language packs: main.mjs awaits one (dynamic import) before it reads the offline snapshot
     '/static/translations/translation.mjs',
     '/static/translations/br.mjs',
@@ -101,6 +78,7 @@ self.addEventListener('fetch', (event) => {
     const isAsset = url.origin === self.location.origin &&
         (url.pathname.startsWith('/static/') ||
             url.pathname === '/config' ||
+            url.pathname === '/templates' ||
             url.pathname === '/capacitor.js');
 
     // Uploaded images (avatars, emojis, attachments…): on the content site, or through

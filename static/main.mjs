@@ -18,7 +18,7 @@ import {} from "/static/search.mjs"; // Ctrl+K global search palette
 import { initDrag } from "./drag.mjs";
 import emojis from "/static/emojis.mjs";
 import {addElement, deleteElement, pushElement, setElement, updateElement} from "/static/framework/vesta.mjs";
-import {xhr, escapeHTML} from "./framework/templating.mjs";
+import {xhr, escapeHTML, loadTemplates} from "./framework/templating.mjs";
 import {initTranslations} from "./translations/translation.mjs";
 import {initConnectivity} from "/static/framework/connectivity.mjs";
 import {loadSnapshot, saveSnapshot, configurePersistence, armSnapshots} from "/static/framework/persistence.mjs";
@@ -1118,6 +1118,10 @@ async function bootStep(label, step) {
     catch (e) { console.error(`[boot] ${label} failed`, e) }
 }
 
+// Every template at once (framework/templating.mjs), fetched while the snapshot is read: the boot's template
+// loads below are synchronous, and must come from memory (offline, the service worker's copy of the bundle).
+const _templatesLoaded = loadTemplates()   // never throws
+
 // Local-first: read the last snapshot FIRST, before anything that can fail offline, and put it in global.
 const _snapshot = await loadSnapshot()
 if (_snapshot) {
@@ -1126,6 +1130,7 @@ if (_snapshot) {
     armSnapshots()   // global now holds real data: leaving the page may save it again
 }
 global.state.snapshotHydrated = !!_snapshot
+await _templatesLoaded
 
 await bootStep('translations', initTranslations)
 // Static markup in main.html isn't a template: translate the elements marked data-i18n.

@@ -101,13 +101,14 @@ test.describe('Offline boot - failure modes', () => {
     });
 
     // Staging: a boot template (friends.html) missing from the SW cache made the sync XHR in main.mjs throw
-    // before loadSnapshot() — the app showed up (10 s fallback) with no data.
-    test('a boot template missing from the SW cache must not prevent the snapshot from painting', async ({ page, context }) => {
+    // before loadSnapshot() — the app showed up (10 s fallback) with no data. The templates are one asset
+    // now (/templates, read at boot by framework/templating.mjs): without it, every template is missing.
+    test('the template bundle missing from the SW cache must not prevent the snapshot from painting', async ({ page, context }) => {
         const serverId = await bootOnlineWithServer(page, 'tpl');
         await page.evaluate(() => window.saveSnapshot());
         await expect.poll(() => persistedServerIds(page)).toContain(Number(serverId));
 
-        const removed = await evictFromServiceWorkerCache(page, '/static/templates/friends.html');
+        const removed = await evictFromServiceWorkerCache(page, '/templates');
         expect(removed).toBeGreaterThan(0);   // it WAS cached: we are reproducing its absence, not testing nothing
 
         const errors = [];

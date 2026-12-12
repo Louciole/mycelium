@@ -19,7 +19,7 @@
  */
 import http from 'node:http';
 import { createReadStream, readFileSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { stat, readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream';
 import path from 'node:path';
@@ -93,9 +93,7 @@ async function serveFile(req, res, file, root, headers = {}) {
         res.end('Not Found');
         return;
     }
-    // Same caching headers as nginx: ETag + Last-Modified, no Cache-Control. The offline
-    // boot depends on it: templates are fetched by synchronous XHR, which the service
-    // worker can't intercept, so offline they come from the browser's heuristic cache.
+    // Same caching headers as nginx: ETag + Last-Modified, no Cache-Control.
     const etag = `"${Math.floor(info.mtimeMs / 1000).toString(16)}-${info.size.toString(16)}"`;
     const lastModified = new Date(Math.floor(info.mtimeMs / 1000) * 1000).toUTCString();
     const since = Date.parse(req.headers['if-modified-since'] || '');
@@ -143,6 +141,20 @@ function proxy(req, res) {
     req.pipe(upstream);
 }
 
+/** Vesta's /templates (every static/templates/*.html as {file name: markup}), read here from the
+ *  repo: in DEBUG the app rebuilds it from /mnt/c (~200 stats over 9P, 0.4 s) and its single
+ *  thread serves nothing meanwhile. Read on every request: an edited template shows up at once. */
+async function serveTemplates(req, res) {
+    const folder = path.join(STATIC_ROOT, 'templates');
+    const names = (await readdir(folder)).filter((n) => n.endsWith('.html')).sort();
+    const bundle = {};
+    await Promise.all(names.map(async (n) => { bundle[n] = await readFile(path.join(folder, n), 'utf8'); }));
+    const body = JSON.stringify(Object.fromEntries(names.map((n) => [n, bundle[n]])));
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache',
+        'Content-Length': Buffer.byteLength(body) });
+    res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 /** The request's decoded path and query, or null (and a 400 sent) if it doesn't parse. */
 function parse(req, res) {
     try {
@@ -170,6 +182,8 @@ const server = http.createServer((req, res) => {
         // through the app (access check, then a redirect to the content site).
         res.writeHead(302, { Location: `/attachment?path=${encodeURIComponent(pathname.slice('/static/attachments/'.length))}` });
         res.end();
+    } else if (read && pathname === '/templates') {
+        serveTemplates(req, res).catch(fail(res));
     } else if (read && pathname.startsWith('/static/')) {
         serveFile(req, res, path.join(ROOT, pathname), STATIC_ROOT).catch(fail(res));
     } else {
