@@ -744,4 +744,11 @@ export let lang = {
     "Invalid item": "Elfenn direizh",
     "settings is too large": "Re vras eo an arventennoù",
     "item is too large": "Re vras eo an elfenn",
+    "Une nouvelle version est disponible": "Ur stumm nevez a zo da gaout",
+    "Une nouvelle version a été installée": "Staliet eo bet ur stumm nevez",
+    "Cliquez ici pour l'installer": "Klikit amañ evit e staliañ",
+    "Cliquez ici pour recharger": "Klikit amañ evit adkargañ",
+    "Recharger la page va couper l'appel en cours.": "Adkargañ ar bajenn a droc'ho ar galv o vont en-dro.",
+    "Installer la nouvelle version ?": "Staliañ ar stumm nevez ?",
+    "Installer": "Staliañ",
 }

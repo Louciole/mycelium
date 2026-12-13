@@ -16,6 +16,7 @@ server{
 
     location /static/ {
         autoindex off;
+        expires -1;
         root [PATH];
     }
 

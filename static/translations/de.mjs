@@ -759,4 +759,11 @@ export let lang = {
     "Invalid item": "Ungültiger Eintrag",
     "settings is too large": "Die Einstellungen sind zu groß",
     "item is too large": "Der Eintrag ist zu groß",
+    "Une nouvelle version est disponible": "Eine neue Version ist verfügbar",
+    "Une nouvelle version a été installée": "Eine neue Version wurde installiert",
+    "Cliquez ici pour l'installer": "Hier klicken, um sie zu installieren",
+    "Cliquez ici pour recharger": "Hier klicken, um neu zu laden",
+    "Recharger la page va couper l'appel en cours.": "Das Neuladen der Seite beendet den laufenden Anruf.",
+    "Installer la nouvelle version ?": "Neue Version installieren?",
+    "Installer": "Installieren",
 }

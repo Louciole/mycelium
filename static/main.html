@@ -28,23 +28,39 @@
     <link href="/static/style.css" rel="stylesheet">
     <link href="/static/workspaces/spreadsheet.css" rel="stylesheet">
     <script>
-        // Register the asset service worker (offline shell + self-updating cache).
+        // Register the asset service worker (offline shell + self-updating cache, see sw.js).
         // Skipped on localhost so it never interferes with the dev edit-reload loop.
-        if ('serviceWorker' in navigator && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+        if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw', { scope: '/' }).then((reg) => {
-                    reg.addEventListener('updatefound', () => {
-                        const w = reg.installing;
-                        if (!w) return;
-                        w.addEventListener('statechange', () => {
-                            if (w.state === 'installed' && navigator.serviceWorker.controller) {
-                                // A new version is cached; it activates on next load.
-                                console.log('[sw] update ready — reload to apply');
-                            }
-                        });
-                    });
-                }).catch((e) => console.warn('[sw] registration failed', e));
+                startAfreshIfForced()
+                    .then(() => {
+                        if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return;
+                        return navigator.serviceWorker.register('/sw', { scope: '/' }).then(keepStorage);
+                    })
+                    .catch((e) => console.warn('[sw] registration failed', e));
             });
+        }
+        // A forced reload (Ctrl+F5, Shift+F5, Ctrl+Shift+R) doesn't go through the worker: the page isn't
+        // controlled, though the worker is there. It means "start afresh": the worker and the code it cached
+        // go, as on a first visit, and it's registered again just after (a fresh install). The uploaded images
+        // (mycelium-media) stay: content, as the data in IndexedDB, not code.
+        async function startAfreshIfForced() {
+            const reg = await navigator.serviceWorker.getRegistration();
+            // 'activated': its activation claims every page (sw.js), so one not taken is a forced reload
+            if (navigator.serviceWorker.controller || reg?.active?.state !== 'activated') return;
+            await reg.unregister();   // before registering again: else register() would revive this one
+            const names = await caches.keys();
+            await Promise.all(names.filter((n) => n.startsWith('mycelium-') && n !== 'mycelium-media').map((n) => caches.delete(n)));
+        }
+        // Offline data (the snapshot, the notes' pending operations, the cached code) must not be evicted
+        // under storage pressure. Chrome and Safari decide without asking (from how the site is used); Firefox
+        // shows a prompt instead: not asked there. (The permission state can't tell them apart: Chrome
+        // reports "prompt" too, without ever prompting.)
+        function keepStorage() {
+            if (!navigator.storage?.persist || navigator.userAgent.includes('Firefox')) return;
+            navigator.storage.persisted()
+                .then((persisted) => persisted || navigator.storage.persist())
+                .catch(() => {});
         }
     </script>
 </head>

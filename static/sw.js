@@ -1,65 +1,88 @@
 // Mycelium service worker — owns ASSET caching only (never app data).
 //
-// Strategy:
-//   • shell assets (the minimum needed to render the first frame) are precached
-//     on install;
-//   • every other GET under /static (templates, lazily-imported modules, icons,
-//     fonts, sounds) is cached on first fetch — "what has been loaded stays
-//     available offline" — and so are uploaded images (uploadedImage);
-//   • navigations fall back to the cached shell when the network is gone.
+// The server prepends VERSION and PRECACHE to this file (server.py sw(), sw_manifest()):
+//   const VERSION = "<hash of the manifest>";
+//   const PRECACHE = [[url, revision], …];   // the app's code, revision = content hash
+// so a deploy changes these bytes by itself, and the browser installs the new worker. Nothing to bump.
 //
-// App DATA (servers, convs, messages, …) is NOT cached here — it lives in the
-// IndexedDB snapshot owned by framework/persistence.mjs. The /get_* API is left
-// entirely to the network.
+// One cache per kind of asset, each with its own lifetime:
+//   • CODE (mycelium-code-<VERSION>): exactly PRECACHE, installed all or nothing — a failed download
+//     leaves the previous version in place. Only the files whose revision changed are downloaded,
+//     the others are copied from the previous version's cache. Served cache-first, never refreshed
+//     behind the page's back: a page runs ONE version of the code from its first file to its last.
+//   • RUNTIME: the rest of /static (fonts, images, sounds), cached as it is used (stale-while-
+//     revalidate). Not tied to a version: it survives deploys.
+//   • MEDIA: uploaded images (avatars, emojis, attachments…), immutable content. Survives deploys,
+//     the oldest go past MEDIA_MAX entries; the private ones go at logout (accounts.mjs).
 //
-// Versioning: bump VERSION on every deploy (ideally a build-time content hash).
-// Changing these bytes makes the browser/WebView re-install the worker and drop
-// older caches — that is the self-updating "patch" loop.
+// Updates: a new version installs in the background and WAITS: a page in use never switches code by
+// itself. The page shows a toast; a click on it asks this worker to take over (static/sw-update.mjs).
+// With no tab of the app open, it takes over at the next start.
+//
+// App DATA (servers, convs, messages, …) is NOT cached here: it lives in IndexedDB
+// (framework/persistence.mjs, workspaces/noteSync.mjs). The /get_* API is left to the network.
 
-const VERSION = 'v9';
-const SHELL = `mycelium-shell-${VERSION}`;
+const CODE = `mycelium-code-${VERSION}`;
+const RUNTIME = 'mycelium-runtime';
+const MEDIA = 'mycelium-media';
+const MEDIA_MAX = 400;
+const REVISIONS = '/__revisions';   // in each CODE cache: its {url: revision}, to reuse unchanged files
 
-// Minimal: only what the app needs to boot. Everything else is runtime-cached.
-const SHELL_ASSETS = [
-    '/channels',                 // navigation entry (server returns main.html)
-    '/config',
-    // '/capacitor.js' is intentionally omitted: it 404s on web (only injected by
-    // the native shell). Runtime caching picks it up where it actually exists.
-    '/static/main.html',
-    '/static/style.css',
-    '/static/workspaces/spreadsheet.css',
-    // every template, in one asset (Vesta's /templates, read at boot by framework/templating.mjs): the
-    // synchronous template loads can't be served by this worker, so they read that bundle from memory
-    '/templates',
-    // language packs: main.mjs awaits one (dynamic import) before it reads the offline snapshot
-    '/static/translations/translation.mjs',
-    '/static/translations/br.mjs',
-    '/static/translations/de.mjs',
-    '/static/translations/en.mjs',
-    '/static/translations/eo.mjs',
-    '/static/translations/fr.mjs',
-];
+// As the browser writes them (a file name with a space or an accent comes percent-encoded in a request)
+const CODE_URLS = new Set(PRECACHE.map(([url]) => new URL(url, self.location.origin).pathname));
 
 self.addEventListener('install', (event) => {
+    event.waitUntil(precache().catch(async (e) => {
+        await caches.delete(CODE);   // all or nothing: the previous version stays the one in use
+        throw e;
+    }));
+});
+
+async function precache() {
+    const cache = await caches.open(CODE);
+    const previous = await previousCode();
+    await Promise.all(PRECACHE.map(async ([url, revision]) => {
+        if (previous?.revisions[url] === revision) {
+            const copy = await previous.cache.match(url);
+            if (copy) return cache.put(url, copy);
+        }
+        // cache: 'reload' — never a copy the browser's HTTP cache kept. And a file under /static by its
+        // revision: a CDN (Cloudflare caches .js/.css/.svg) can't answer with the previous deploy's copy, which
+        // would be kept under the new revision, then copied from version to version. (Not on the app's
+        // routes — /channels, /config, /templates: the CDN doesn't cache them, and they take no such parameter.)
+        const source = url.startsWith('/static/') ? `${url}?rev=${revision}` : url;
+        const res = await fetch(source, { cache: 'reload', credentials: 'same-origin' });
+        // A redirect (e.g. /channels to the login page) or an error is not the asset: the install fails
+        if (!res.ok || res.redirected) throw new Error(`[sw] precache ${url}: ${res.status}${res.redirected ? ' (redirected)' : ''}`);
+        await cache.put(url, res);
+    }));
+    await cache.put(REVISIONS, new Response(JSON.stringify(Object.fromEntries(PRECACHE))));
+}
+
+/** The newest other code cache and its revisions, or null. */
+async function previousCode() {
+    for (const name of (await caches.keys()).reverse()) {
+        if (!name.startsWith('mycelium-code-') || name === CODE) continue;
+        const cache = await caches.open(name);
+        const res = await cache.match(REVISIONS);
+        if (res) return { cache, revisions: await res.json() };
+    }
+    return null;
+}
+
+self.addEventListener('activate', (event) => {
+    const kept = new Set([CODE, RUNTIME, MEDIA]);
     event.waitUntil(
-        caches.open(SHELL)
-            // addAll is atomic; allSettled-style add() keeps install resilient if
-            // one optional shell URL 404s after a refactor.
-            .then((cache) => Promise.all(SHELL_ASSETS.map((u) =>
-                cache.add(u).catch((e) => console.warn('[sw] precache skipped', u, e))
-            )))
-            .then(() => self.skipWaiting())
+        caches.keys()
+            // Only this app's caches (and the older mycelium-shell-vN ones): never another worker's
+            .then((keys) => Promise.all(keys.filter((k) => k.startsWith('mycelium-') && !kept.has(k)).map((k) => caches.delete(k))))
+            .then(() => self.clients.claim())
     );
 });
 
-self.addEventListener('activate', (event) => {
-    event.waitUntil(
-        caches.keys()
-            .then((keys) => Promise.all(
-                keys.filter((k) => !k.endsWith(VERSION)).map((k) => caches.delete(k))
-            ))
-            .then(() => self.clients.claim())
-    );
+// The user asked for the waiting version (the update toast, static/sw-update.mjs).
+self.addEventListener('message', (event) => {
+    if (event.data === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -67,48 +90,69 @@ self.addEventListener('fetch', (event) => {
     if (req.method !== 'GET') return;            // writes (POST/PUT/…) pass through
 
     const url = new URL(req.url);
+    const sameOrigin = url.origin === self.location.origin;
 
-    // Offline navigation → serve the cached app shell.
+    // Navigations: the network (the server decides: the app, the login page, the suspended screen…),
+    // the cached app shell offline. The app itself (/channels) as this version has it: a new main.html
+    // with this version's code would mix two versions — the new one comes with the update (sw-update.mjs).
     if (req.mode === 'navigate') {
-        event.respondWith(fetch(req).catch(() => caches.match('/channels')));
+        event.respondWith(navigate(req, url));
         return;
     }
 
-    // Static assets → cache-first with runtime fill. Same-origin only.
-    const isAsset = url.origin === self.location.origin &&
-        (url.pathname.startsWith('/static/') ||
-            url.pathname === '/config' ||
-            url.pathname === '/templates' ||
-            url.pathname === '/capacitor.js');
+    // The app's code: this version's copy (complete since the install), the network only if it's missing.
+    if (sameOrigin && !url.search && CODE_URLS.has(url.pathname)) {
+        event.respondWith(caches.match(url.pathname, { cacheName: CODE }).then((hit) => hit || fetch(req)));
+        return;
+    }
 
     // Uploaded images (avatars, emojis, attachments…): on the content site, or through
-    // /attachment for private ones (it redirects there). Cached like assets.
-    if (req.destination === 'image' && (url.origin !== self.location.origin || url.pathname === '/attachment')) {
+    // /attachment for private ones (it redirects there).
+    if (req.destination === 'image' && (!sameOrigin || url.pathname === '/attachment')) {
         event.respondWith(uploadedImage(event, req, url));
         return;
     }
 
-    if (isAsset) {
-event.respondWith(
-            caches.open(SHELL).then((cache) =>
-                cache.match(req).then((hit) => {
-                    const network = fetch(req).then((res) => {
-                        if (res && res.ok) cache.put(req, res.clone());
-                        return res;
-                    }).catch(() => hit);
-                    if (hit) event.waitUntil(network);  // keep SW alive for bg refresh
-                    return hit || network;
-                })
-            )
-        );
+    // The rest of /static (fonts, images, sounds): cached as used, refreshed in the background.
+    if (sameOrigin && (url.pathname.startsWith('/static/') || url.pathname === '/capacitor.js')) {
+        event.respondWith(staleWhileRevalidate(event, req));
     }
     // Anything else (the /get_* data API, cross-origin) → straight to network.
 });
 
-// The content site's origin, from /config (the cached one first: offline too).
+async function navigate(req, url) {
+    const shell = await caches.match('/channels', { cacheName: CODE });
+    let res;
+    try {
+        res = await fetch(req);
+    } catch (e) {
+        if (shell) return shell;   // offline
+        throw e;
+    }
+    // Anything but the app's page as it is now (a redirect to the login page, an error, another page): as is
+    if (url.pathname !== '/channels' || !shell || res.redirected || !res.ok) return res;
+    // The same page as this version's: the network's (its headers are fresh). Another one: this version's.
+    return (await res.clone().text()) === (await shell.clone().text()) ? res : shell;
+}
+
+async function staleWhileRevalidate(event, req) {
+    const cache = await caches.open(RUNTIME);
+    const hit = await cache.match(req);
+    const network = fetch(req).then((res) => {
+        if (res && res.ok) cache.put(req, res.clone());
+        return res;
+    }).catch(() => hit);
+    if (hit) {
+        event.waitUntil(network);   // keep the worker alive for the refresh
+        return hit;
+    }
+    return network;
+}
+
+// The content site's origin, from /config (this version's copy first: offline too).
 let contentOrigin;
 function getContentOrigin() {
-    contentOrigin ??= caches.match('/config')
+    contentOrigin ??= caches.match('/config', { cacheName: CODE })
         .then((hit) => hit || fetch('/config'))
         .then((res) => res.text())
         .then((js) => (js.match(/CONTENT_ORIGIN = "([^"]*)"/) || [])[1] || null)
@@ -124,7 +168,7 @@ function getContentOrigin() {
 async function uploadedImage(event, req, url) {
     const sameOrigin = url.origin === self.location.origin;
     if (!sameOrigin && url.origin !== await getContentOrigin()) return fetch(req);   // another site's image
-    const cache = await caches.open(SHELL);
+    const cache = await caches.open(MEDIA);
     const hit = await cache.match(req.url);
     const network = fetch(req.url, { mode: 'cors', credentials: sameOrigin ? 'same-origin' : 'omit' })
         .then((res) => {
@@ -134,8 +178,9 @@ async function uploadedImage(event, req, url) {
             // (Uploads are stored under a hash with no extension: the content site types
             // them application/octet-stream. The request is an <img>, so that's an image;
             // what must not be kept is a login page — text/html.)
-            if (res.ok && /^(image\/|application\/octet-stream)/.test(res.headers.get('content-type') || '')) cache.put(req.url, res.clone());
-            else if (res.status !== 0 && res.status < 500) cache.delete(req.url);
+            if (res.ok && /^(image\/|application\/octet-stream)/.test(res.headers.get('content-type') || '')) {
+                event.waitUntil(keepMedia(cache, req.url, res.clone()));
+            } else if (res.status !== 0 && res.status < 500) cache.delete(req.url);
             return res;
         })
         // Offline: the cached copy. A content site without CORS: as the page asked.
@@ -145,4 +190,13 @@ async function uploadedImage(event, req, url) {
         return hit;
     }
     return network;
+}
+
+/** Stores an upload as the most recent entry, and drops the oldest past MEDIA_MAX. Cache keys keep
+ *  their insertion order: deleting before putting moves a refreshed image to the end. */
+async function keepMedia(cache, url, res) {
+    await cache.delete(url);
+    await cache.put(url, res);
+    const keys = await cache.keys();
+    await Promise.all(keys.slice(0, Math.max(0, keys.length - MEDIA_MAX)).map((k) => cache.delete(k)));
 }

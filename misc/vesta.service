@@ -2,6 +2,7 @@
 Description=[NAME], your home on the internet.
 After=network-online.target postgresql.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -12,6 +13,7 @@ User=[USER]
 WorkingDirectory=[PATH]
 ExecStart=[PATH]/venv/bin/python [PATH]/server.py
 Restart=always
+RestartSec=3
 KillSignal=SIGKILL
 # a safety net: the app's ports are free once stopped ("-": fuser exits 1 when nothing holds one)
 ExecStopPost=-/usr/bin/fuser -k [SERV-PORT]/tcp [WS-PORT]/tcp

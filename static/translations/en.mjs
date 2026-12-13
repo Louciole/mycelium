@@ -1111,4 +1111,11 @@ export let lang = {
     "Expand": "Expand",
     "Collapse": "Collapse",
     "{t} left": "{t} left",
+    "Une nouvelle version est disponible": "A new version is available",
+    "Une nouvelle version a été installée": "A new version has been installed",
+    "Cliquez ici pour l'installer": "Click here to install it",
+    "Cliquez ici pour recharger": "Click here to reload",
+    "Recharger la page va couper l'appel en cours.": "Reloading the page will end the current call.",
+    "Installer la nouvelle version ?": "Install the new version?",
+    "Installer": "Install",
 }

@@ -746,4 +746,11 @@ export let lang = {
     "Invalid item": "Nevalida ero",
     "settings is too large": "La agordoj estas tro grandaj",
     "item is too large": "La ero estas tro granda",
+    "Une nouvelle version est disponible": "Nova versio disponeblas",
+    "Une nouvelle version a été installée": "Nova versio estis instalita",
+    "Cliquez ici pour l'installer": "Alklaku ĉi tie por instali ĝin",
+    "Cliquez ici pour recharger": "Alklaku ĉi tie por reŝargi",
+    "Recharger la page va couper l'appel en cours.": "Reŝargi la paĝon finos la nunan vokon.",
+    "Installer la nouvelle version ?": "Ĉu instali la novan version?",
+    "Installer": "Instali",
 }

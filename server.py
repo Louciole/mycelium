@@ -194,18 +194,71 @@ class Mycelium(ForumMixin, Server):
         the content site's origin (static/attachment-url.mjs). The client imports it
         as a namespace: a /config cached by the service worker from before this
         export still loads."""
-        ws_url = self.config.get("NOTIFICATION", "DEBUG_URL" if self.config.getboolean("server", "DEBUG") else "URL")
         self.response.type = "application/javascript"
         self.response.headers = [('Content-Type', 'application/javascript')]
+        return self._configJs()
+
+    def _configJs(self):
+        ws_url = self.config.get("NOTIFICATION", "DEBUG_URL" if self.config.getboolean("server", "DEBUG") else "URL")
         return (f"const WEBSOCKETS = {json.dumps(ws_url)};\n"
                 f"const CONTENT_ORIGIN = {json.dumps(self.content_origin())};\n"
                 "export {WEBSOCKETS, CONTENT_ORIGIN}")
 
+    # What the service worker precaches: the app's CODE (static/sw.js reads it as PRECACHE). Fonts, images
+    # and sounds are cached as they are used (the 25 MB emoji font has no place in an install); uploads
+    # and the templates (one asset: /templates) aren't files to precache one by one.
+    SW_PRECACHE_EXT = ('.mjs', '.js', '.css', '.html', '.svg', '.json', '.webmanifest')
+    SW_SKIP_DIRS = {'attachments', 'templates', 'node_modules'}
+    SW_DEBUG_TTL = 2   # seconds a DEBUG manifest is reused: edits show up, a test suite doesn't pay its reads
+    _swManifest = None
+    _swBuiltAt = 0.0
+
+    def sw_manifest(self):
+        """[[url, revision], …] sorted, revision = content hash: the service worker's bytes change with any
+        precached file, so a deploy updates it by itself (no VERSION to bump by hand), and an update
+        downloads only the files whose revision changed. A release's files don't change: built once."""
+        debug = self.config.getboolean("server", "DEBUG", fallback=False)
+        now = time.monotonic()
+        if self._swManifest is not None and not (debug and now - self._swBuiltAt > self.SW_DEBUG_TTL):
+            return self._swManifest
+        static = os.path.join(PATH, "static")
+
+        def digest(data):
+            return hashlib.sha256(data).hexdigest()[:16]
+
+        def file_digest(path):
+            with open(path, "rb") as f:
+                return digest(f.read())
+
+        entries = []
+        for folder, dirs, files in os.walk(static):
+            if folder == static:
+                dirs[:] = [d for d in dirs if d not in self.SW_SKIP_DIRS]
+            for name in files:
+                if name == "sw.js" or not name.endswith(self.SW_PRECACHE_EXT):
+                    continue
+                path = os.path.join(folder, name)
+                url = "/static/" + os.path.relpath(path, static).replace(os.sep, "/")
+                entries.append([url, file_digest(path)])
+        templates = os.path.join(static, "templates")
+        names = sorted(n for n in os.listdir(templates) if n.endswith(".html")) if os.path.isdir(templates) else []
+        entries.append(["/templates", digest("".join(n + file_digest(os.path.join(templates, n)) for n in names).encode())])
+        entries.append(["/channels", file_digest(os.path.join(static, "main.html"))])   # the app's entry: main.html
+        entries.append(["/config", digest(self._configJs().encode())])
+        self._swManifest = sorted(entries)
+        self._swBuiltAt = now
+        return self._swManifest
+
     @Server.expose
     def sw(self):
         # Service worker served at root so its scope covers '/channels' (the app
-        # entry), not just '/static'. no-cache so version bumps propagate fast.
-        content = self.file(PATH + "/static/sw.js", responseFile=False)
+        # entry), not just '/static'. no-cache: the browser compares its bytes on
+        # every update check, and they change with any precached file (PRECACHE).
+        manifest = self.sw_manifest()
+        version = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()[:16]
+        content = (f"const VERSION = {json.dumps(version)};\n"
+                   f"const PRECACHE = {json.dumps(manifest)};\n"
+                   + self.file(PATH + "/static/sw.js", responseFile=False))
         self.response.type = "application/javascript"
         self.response.headers = [
             ('Content-Type', 'application/javascript'),

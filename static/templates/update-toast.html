@@ -1,0 +1,7 @@
+<div id="update-toast" role="status" data-step="${global.state.updateStep}">
+    <button class="update-toast-apply" type="button" onclick="applyUpdate()">
+        <strong>${global.state.updateStep === "reload" ? _t("Une nouvelle version a été installée") : _t("Une nouvelle version est disponible")}</strong>
+        <span>${global.state.updateStep === "reload" ? _t("Cliquez ici pour recharger") : _t("Cliquez ici pour l'installer")}</span>
+    </button>
+    <button class="close" type="button" aria-label="${_t("Close")}" onclick="dismissUpdate()">+</button>
+</div>

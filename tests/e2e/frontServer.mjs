@@ -93,7 +93,7 @@ async function serveFile(req, res, file, root, headers = {}) {
         res.end('Not Found');
         return;
     }
-    // Same caching headers as nginx: ETag + Last-Modified, no Cache-Control.
+    // Same caching headers as nginx: ETag + Last-Modified (+ the caller's Cache-Control).
     const etag = `"${Math.floor(info.mtimeMs / 1000).toString(16)}-${info.size.toString(16)}"`;
     const lastModified = new Date(Math.floor(info.mtimeMs / 1000) * 1000).toUTCString();
     const since = Date.parse(req.headers['if-modified-since'] || '');
@@ -185,7 +185,7 @@ const server = http.createServer((req, res) => {
     } else if (read && pathname === '/templates') {
         serveTemplates(req, res).catch(fail(res));
     } else if (read && pathname.startsWith('/static/')) {
-        serveFile(req, res, path.join(ROOT, pathname), STATIC_ROOT).catch(fail(res));
+        serveFile(req, res, path.join(ROOT, pathname), STATIC_ROOT, { 'Cache-Control': 'no-cache' }).catch(fail(res));
     } else {
         proxy(req, res);
     }

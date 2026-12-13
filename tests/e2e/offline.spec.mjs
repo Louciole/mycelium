@@ -159,9 +159,9 @@ test.describe('Offline mode - E2E', () => {
             img.src = src;
         }))), urls);
         expect(await widths()).toEqual([1, 1]);   // seen online: cached by the service worker
-        // (in its own cache — not merely the browser's HTTP/memory caches)
+        // (in its media cache — not merely the browser's HTTP/memory caches — which deploys don't empty: sw.js)
         await expect.poll(() => page.evaluate(async (urls) => {
-            const cache = await caches.open((await caches.keys()).find((k) => k.startsWith('mycelium-shell-')));
+            const cache = await caches.open('mycelium-media');
             return Promise.all(urls.map(async (u) => !!(await cache.match(new URL(u, location.href).href))));
         }, urls)).toEqual([true, true]);
 

@@ -40,6 +40,7 @@ import {} from "/static/channel-menu.mjs"; // Right-click menu of a sidebar chan
 import {} from "/static/accounts.mjs"; // Profile menu › Switch Accounts (several accounts on one device)
 // Capacitor bridge — only activates when running inside a native shell
 import { hideSplash, registerPushNotifications } from "/static/capacitor-bridge.mjs";
+import {initUpdates} from "/static/sw-update.mjs"; // "Une nouvelle version est disponible" toast (service worker updates)
 
 
 global.state.currentTab = document.getElementById("logo")
@@ -1133,6 +1134,7 @@ global.state.snapshotHydrated = !!_snapshot
 await _templatesLoaded
 
 await bootStep('translations', initTranslations)
+initUpdates()   // its toast is a template, translated: after both
 // Static markup in main.html isn't a template: translate the elements marked data-i18n.
 await bootStep('data-i18n', () => document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = _t(el.textContent.trim()) }))
 await bootStep('friends page', () => goTo('content',"friends",undefined,true,()=>{goTo('friends-block','main-friend')}))
