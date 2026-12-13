@@ -303,36 +303,27 @@ async function downloadAttachment(url, filename, event) {
 }
 window.downloadAttachment = downloadAttachment
 
-function loadEmojis(){
+/** Item data for emoji-item.html — `ref` is what a reaction stores, `text` what an input receives. */
+function stdEmojiItem(emoji) {
+    return emoji.img
+        ? {ref: `standard:${emoji.char}`, text: emoji.char, name: emoji.name, img: emoji.img}
+        : {ref: emoji.char, text: emoji.char, name: emoji.name}
+}
 
+function serverEmojiItem(serverId, e) {
+    return {ref: `custom:${serverId}:${e.id}`, text: `:${e.name}:`, name: e.name, img: attachmentUrl(e.file), server: true}
+}
+window.serverEmojiItem = serverEmojiItem
+
+function loadEmojis(){
     global.state.emojis = []
     global.state.allEmojis = [] // Flat list for search
 
+    // Rendered once: every board (input, reaction, status…) shares the same markup,
+    // pickEmoji() reads the destination from the board's data-target.
     for (let category of emojis) {
-        let cat = {name:category.name, icon:category.icon, content:"",status:""}
-        for (let emoji of category.content) {
-            const is_custom = !!emoji.img
-
-            let displayChar
-            if (is_custom){
-                displayChar = `<img class="custom-emoji-item" src="${emoji.img}" alt="${emoji.char}">`
-                cat.content = cat.content.concat(`<div class="item" data-char="${emoji.char}" data-name="${emoji.name}" onclick="insertCustomStandardEmoji(event,'currentInput', '${emoji.char}')">${displayChar}</div>`)
-                cat.status = cat.status.concat(`<div class="item" data-char="${emoji.char}" data-name="${emoji.name}" onclick="insertCustomStandardEmoji(event,'status', '${emoji.char}')">${displayChar}</div>`)
-            }else{
-                displayChar = emoji.char
-                cat.content = cat.content.concat(`<div class="item" data-name="${emoji.name}" onclick="insertStandardEmoji(event,'currentInput')">${displayChar}</div>`)
-                cat.status = cat.status.concat(`<div class="item" data-name="${emoji.name}" onclick="insertStandardEmoji(event,'status')">${displayChar}</div>`)
-            }
-
-            // Store for search
-            global.state.allEmojis.push({
-                char: emoji.char,
-                name: emoji.name,
-                category: category.name,
-                img: emoji.img
-            })
-        }
-        global.state.emojis.push(cat)
+        global.state.emojis.push({name: category.name, icon: category.icon, content: fillWith('emoji-item', category.content.map(stdEmojiItem))})
+        for (let emoji of category.content) global.state.allEmojis.push(emoji)
     }
 }
 
@@ -382,64 +373,40 @@ function searchEmojis(event) {
     const query = event.target.value.trim()
     const emojiBoard = event.target.closest('.emoji-board')
     const scrollable = emojiBoard.querySelector('.selector .scrollable')
-
-    // Detect if this is a status emoji board (uses 'status' target) or input board (uses 'currentInput')
-    const isStatusBoard = emojiBoard.id === 'emoji-board'
-    const insertTarget = isStatusBoard ? 'status' : 'currentInput'
-    const template = isStatusBoard ? 'emoji-cat' : 'emoji-cat-input'
+    // A status only shows standard emojis (renderEmoji can't draw a server's ones)
+    const withServerEmojis = emojiBoard.dataset.target !== 'status'
 
     if (!query) {
-        // Reset to default view
-        scrollable.innerHTML = fillWith(template, global.state.emojis)
+        scrollable.innerHTML = fillWith('emoji-cat', global.state.emojis)
+            + (withServerEmojis ? fillWith('emoji-server-cat', emojiServers()) : '')
         return
     }
 
-    // Search and score standard emojis
     const results = global.state.allEmojis
-        .map(emoji => ({
-            ...emoji,
-            score: fuzzyScore(query, emoji.name)
-        }))
-        .filter(emoji => emoji.score > 0)
+        .map(emoji => ({emoji, score: fuzzyScore(query, emoji.name)}))
+        .filter(r => r.score > 0)
         .sort((a, b) => b.score - a.score)
-        .slice(0, 50) // Limit results
+        .slice(0, 50)
+        .map(r => stdEmojiItem(r.emoji))
 
-    // Search and score custom emojis
     const customResults = []
-    for (const server of Object.values(global.servers || {})) {
-        for (const e of (server.customEmojis || [])) {
-            const score = fuzzyScore(query, e.name)
-            if (score > 0) customResults.push({ ...e, score, serverId: server.id })
+    if (withServerEmojis) {
+        for (const server of emojiServers()) {
+            for (const e of server.customEmojis) {
+                const score = fuzzyScore(query, e.name)
+                if (score > 0) customResults.push({score, item: serverEmojiItem(server.id, e)})
+            }
         }
+        customResults.sort((a, b) => b.score - a.score)
     }
-    customResults.sort((a, b) => b.score - a.score)
 
     if (results.length === 0 && customResults.length === 0) {
         scrollable.innerHTML = `<div class="no-results">${_t('Aucun émoji trouvé')}</div>`
         return
     }
 
-    // Build results HTML
-    const standardHtml = results.map(emoji => {
-        const is_custom = !!emoji.img
-
-        let res
-        let displayChar
-        if (is_custom){
-            displayChar = `<img class="custom-emoji-item" src="${emoji.img}" alt="${emoji.char}">`
-            res = `<div class="item" data-char="${emoji.char}" data-name="${emoji.name}" onclick="insertCustomStandardEmoji(event,'${insertTarget}', '${emoji.char}')">${displayChar}</div>`
-        }else{
-            res = `<div class="item" data-name="${emoji.name}" onclick="insertStandardEmoji(event,'${insertTarget}')">${emoji.char}</div>`
-        }
-        return res
-    }).join('')
-
-    const customHtml = customResults.map(e =>
-        `<div class="item custom-emoji-item" title=":${e.name}:" onclick="insertCustomEmoji('custom:${e.serverId}:${e.id}','${e.name}','${insertTarget}','${e.file}')">` +
-        `<img src="${attachmentUrl(e.file)}" style="width:1.5rem;height:1.5rem;object-fit:cover"></div>`
-    ).join('')
-
-    scrollable.innerHTML = `<div class="search-results"><div class="cat">${standardHtml}${customHtml}</div></div>`
+    const items = results.concat(customResults.map(r => r.item))
+    scrollable.innerHTML = `<div class="search-results"><div class="cat">${fillWith('emoji-item', items)}</div></div>`
 }
 window.searchEmojis = searchEmojis
 
@@ -481,8 +448,8 @@ window.searchFriends = searchFriends
 function searchFriendsOnline(event) { _searchFriendsInPool(event, getOnlineFriends()) }
 window.searchFriendsOnline = searchFriendsOnline
 
-/** Returns deduplicated servers that have at least one custom emoji. */
-function _uniqueServersWithEmojis() {
+/** Deduplicated servers that have at least one custom emoji (emoji-server-cat.html groups). */
+function emojiServers() {
     const seen = new Set()
     return Object.values(global.servers || {}).filter(s => {
         if (!s || !s.id || seen.has(s.id)) return false
@@ -490,42 +457,8 @@ function _uniqueServersWithEmojis() {
         return s.customEmojis && s.customEmojis.length > 0
     })
 }
+window.emojiServers = emojiServers
 
-/**
- * Build HTML for custom emoji category groups (for use in emoji boards).
- * @param {string} target - 'currentInput', 'reaction', or 'status'
- */
-function getCustomEmojiCatHtml(target) {
-    const servers = _uniqueServersWithEmojis()
-    if (servers.length === 0) return ''
-
-    return servers.map(server => {
-        const items = server.customEmojis.map(e =>
-            `<div class="item custom-emoji-item" title=":${e.name}:" onclick="insertCustomEmoji('custom:${server.id}:${e.id}','${e.name}','${target}','${e.file}')">` +
-            `<img src="${attachmentUrl(e.file)}" style="width:2rem;height:2rem;object-fit:cover">` +
-            `</div>`
-        ).join('')
-        return `<div class="group" id="emoji-cat-server-${server.id}">` +
-            `<div class="title" onclick="toggleGroup()">` +
-            `<h3>${server.name}</h3><div class="icon">&gt;</div></div>` +
-            `<div class="cat">${items}</div></div>`
-    }).join('')
-}
-window.getCustomEmojiCatHtml = getCustomEmojiCatHtml
-
-/**
- * Build HTML for custom emoji category scroll buttons.
- */
-function getCustomEmojiScrollHtml() {
-    const serversWithEmojis = Object.values(global.servers || {}).filter(s => s.customEmojis && s.customEmojis.length > 0)
-    return serversWithEmojis.map(server => {
-        const icon = server.pfp
-            ? `<img src="${attachmentUrl(server.pfp)}" style="width:1.3rem;height:1.3rem;border-radius:50%;object-fit:cover">`
-            : `<div class="circle blue" style="width:1.3rem;height:1.3rem;font-size:0.6rem">${server.name.charAt(0)}</div>`
-        return `<a class="icon-wrapper" href="#emoji-cat-server-${server.id}">${icon}</a>`
-    }).join('')
-}
-window.getCustomEmojiScrollHtml = getCustomEmojiScrollHtml
 
 
 function repaintConv(sub, value){

@@ -1,0 +1,7 @@
+<div class="group" data-cat="server-${element.id}">
+    <div class="title" onclick="toggleGroup()">
+        <h3>${escapeHTML(element.name)}</h3>
+        <div class="icon">&gt;</div>
+    </div>
+    <div class="cat">${fillWith('emoji-item', element.customEmojis.map(e => serverEmojiItem(element.id, e)))}</div>
+</div>

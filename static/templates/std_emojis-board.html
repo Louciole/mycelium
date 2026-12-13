@@ -1,4 +1,4 @@
-<div id="std-emoji-board" class="emoji-board">
+<div id="std-emoji-board" class="emoji-board" data-target="input" data-input="#description-input">
     <div class="menu">
         <div class="inline">
             <div class="search">
@@ -14,11 +14,11 @@
     <div class="selector">
         <div class="cat-selector">
             ${fillWith('scroll-emoji',global.state.emojis)}
-            ${getCustomEmojiScrollHtml()}
+            ${fillWith('emoji-server-scroll',emojiServers())}
         </div>
         <div class="scrollable">
-            ${fillWith('emoji-cat-input',global.state.emojis)}
-            ${getCustomEmojiCatHtml('currentInput')}
+            ${fillWith('emoji-cat',global.state.emojis)}
+            ${fillWith('emoji-server-cat',emojiServers())}
         </div>
     </div>
     <div class="descriptor">

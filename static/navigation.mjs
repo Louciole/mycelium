@@ -623,37 +623,74 @@ function goToHome(event) {
 window.goToHome = goToHome
 window.goToFriends = goToFriends
 
-function insertStandardEmoji(event,target){
-    if (target === "currentInput"){
-        // bug ? this does not trigger the typing event, we could use a real event instead
-        let input
-
-        //i know...
-        if(event.currentTarget.parentElement.parentElement.parentElement.parentElement.parentElement.id === "std-emoji-board"){
-            input = document.querySelector("#description-input")
-        }else{
-            input = document.querySelector("textarea.selected")
-        }
-
-        if(!global.state.previousCursor){
-            global.state.previousCursor = {start:0, end:0}
-        }
-        input.value = input.value.slice(0,global.state.previousCursor.start).concat(event.currentTarget.innerHTML,input.value.slice(global.state.previousCursor.end))
-        global.state.previousCursor = {start: global.state.previousCursor.start+event.currentTarget.innerHTML.length, end:global.state.previousCursor.start+event.currentTarget.innerHTML.length}
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-    }else if(target === "status"){
-        setElement("global.user.status.emoji",event.currentTarget.innerHTML)
-        closeFM('emoji-board')
-    } else if (target === "reaction") {
-        const messageId = global.state.reactionPickerTarget;
-        const emoji = event.currentTarget.innerHTML;
-        toggleReaction(messageId, emoji);
-        closeFM('reaction-picker');
-    } else {
-        target.innerHTML = event.currentTarget.innerHTML
-    }
+/** Inserts text at the cursor saved on the input's blur (saveCursorPosition), as if typed. */
+function insertAtCursor(input, text) {
+    if (!input) return
+    const cursor = global.state.previousCursor ?? {start: input.value.length, end: input.value.length}
+    input.value = input.value.slice(0, cursor.start) + text + input.value.slice(cursor.end)
+    global.state.previousCursor = {start: cursor.start + text.length, end: cursor.start + text.length}
+    input.dispatchEvent(new Event('input', {bubbles: true}))
 }
-window.insertStandardEmoji = insertStandardEmoji
+
+/**
+ * Where a picked emoji goes, by the board's data-target. An item carries
+ * data-emoji (the reaction ref) and data-text (what an input receives); data-input
+ * on the board is the input's selector (default: the active composer).
+ */
+const EMOJI_TARGETS = {
+    input: (emoji, board) => insertAtCursor(document.querySelector(board.dataset.input || 'textarea.selected'), emoji.text),
+    reaction: (emoji) => { toggleReaction(global.state.reactionPickerTarget, emoji.ref); closeFM() },
+    status: (emoji) => { setElement('global.user.status.emoji', emoji.text); closeFM() },
+}
+
+function pickEmoji(event) {
+    const item = event.currentTarget
+    const board = item.closest('.emoji-board')
+    const pick = EMOJI_TARGETS[board?.dataset.target]
+    if (!pick) return console.warn('[pickEmoji] emoji board without a known data-target:', board)
+    pick({ref: item.dataset.emoji, text: item.dataset.text}, board)
+}
+window.pickEmoji = pickEmoji
+
+/**
+ * Category icon → scrolls ITS board's list to the group with the same data-cat.
+ * Not an <a href="#id">: every board renders the same groups (ids would collide, the first
+ * board in the DOM — often a hidden one — would scroll) and the hash is the app's route.
+ */
+function scrollToEmojiCat(event) {
+    const board = event.currentTarget.closest('.emoji-board')
+    const scrollable = board.querySelector('.scrollable')
+    const cat = event.currentTarget.dataset.cat
+    const findGroup = () => [...scrollable.querySelectorAll('.group')].find(g => g.dataset.cat === cat)
+
+    let group = findGroup()
+    const search = board.querySelector('.search input')
+    if (!group && search?.value) {   // search results shown: back to the categories
+        search.value = ''
+        searchEmojis({target: search})
+        group = findGroup()
+    }
+    if (!group) return
+
+    // content-visibility: auto — the groups this scroll brings on screen swap their size estimate
+    // for their real one over the next frames and push the target away: re-align until it holds
+    // still (or the user scrolls by hand).
+    const token = scrollable._emojiCatScroll = {}
+    let still = 0, frames = 0
+    const align = () => {
+        if (scrollable._emojiCatScroll !== token) return
+        const delta = group.getBoundingClientRect().top - scrollable.getBoundingClientRect().top
+        const before = scrollable.scrollTop
+        scrollable.scrollTop += delta
+        still = Math.abs(delta) < 1 || scrollable.scrollTop === before ? still + 1 : 0   // at the bottom it can't move further
+        if (still < 3 && ++frames < 30) requestAnimationFrame(align)
+    }
+    const userScroll = () => { if (scrollable._emojiCatScroll === token) scrollable._emojiCatScroll = null }
+    scrollable.addEventListener('wheel', userScroll, {once: true, passive: true})
+    scrollable.addEventListener('touchstart', userScroll, {once: true, passive: true})
+    align()
+}
+window.scrollToEmojiCat = scrollToEmojiCat
 
 function openReactionPicker(event, messageId) {
     global.state.reactionPickerTarget = messageId;
@@ -667,46 +704,6 @@ function openReactionPicker(event, messageId) {
 }
 window.openReactionPicker = openReactionPicker;
 
-/**
- * Insert a custom server emoji (custom:serverId:emojiId) into the target.
- * @param {string} emojiRef  - 'custom:serverId:emojiId'
- * @param {string} emojiName - short name used as text fallback
- * @param {string} target    - 'currentInput', 'reaction', or 'status'
- * @param {string} file      - an upload path (attachmentUrl())
- */
-function insertCustomEmoji(emojiRef, emojiName, target, file) {
-    if (target === 'reaction') {
-        const messageId = global.state.reactionPickerTarget;
-        toggleReaction(messageId, emojiRef);
-        closeFM('reaction-picker');
-    } else if (target === 'currentInput') {
-        const input = document.querySelector("textarea.selected")
-        if (!input) return
-        const text = `:${emojiName}:`
-        if (!global.state.previousCursor) global.state.previousCursor = { start: 0, end: 0 }
-        input.value = input.value.slice(0, global.state.previousCursor.start) + text + input.value.slice(global.state.previousCursor.end)
-        global.state.previousCursor = { start: global.state.previousCursor.start + text.length, end: global.state.previousCursor.start + text.length }
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-}
-window.insertCustomEmoji = insertCustomEmoji
-
-
-function insertCustomStandardEmoji(event, target, emoji) {
-    if (target === 'reaction') {
-        const messageId = global.state.reactionPickerTarget;
-        toggleReaction(messageId, `standard:${emoji}`);
-        closeFM('reaction-picker');
-    } else if (target === 'currentInput') {
-        const input = document.querySelector("textarea.selected")
-        if (!input) return
-        if (!global.state.previousCursor) global.state.previousCursor = { start: 0, end: 0 }
-        input.value = input.value.slice(0, global.state.previousCursor.start) + emoji + input.value.slice(global.state.previousCursor.end)
-        global.state.previousCursor = { start: global.state.previousCursor.start + emoji.length, end: global.state.previousCursor.start + emoji.length }
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-}
-window.insertCustomStandardEmoji = insertCustomStandardEmoji
 
 
 function toggleReaction(messageId, emoji) {

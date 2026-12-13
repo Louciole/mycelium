@@ -1,0 +1,5 @@
+<div class="item${element.server ? ' custom-emoji-item' : ''}" data-emoji="${escapeHTML(element.ref)}" data-text="${escapeHTML(element.text)}" data-name="${escapeHTML(element.name)}"${element.server ? ` title="${escapeHTML(element.text)}"` : ''} onclick="pickEmoji(event)">${
+    element.server ? `<img src="${element.img}" style="width:2rem;height:2rem;object-fit:cover">`
+    : element.img ? `<img class="custom-emoji-item" src="${element.img}" alt="${escapeHTML(element.text)}">`
+    : element.text
+}</div>

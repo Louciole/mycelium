@@ -224,7 +224,7 @@ export async function addReactionToMessageById(page, messageId) {
     await picker.waitFor({ state: 'visible', timeout: 5000 });
 
     const emojiButton = page
-        .locator('#reaction-picker [onclick*="insertStandardEmoji"][onclick*="reaction"]')
+        .locator('#reaction-picker .item[onclick*="pickEmoji"]')
         .first();
     await emojiButton.waitFor({ state: 'visible', timeout: 5000 });
 

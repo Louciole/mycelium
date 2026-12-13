@@ -1,0 +1,4 @@
+<div class="icon-wrapper" title="${escapeHTML(element.name)}" data-cat="server-${element.id}" onclick="scrollToEmojiCat(event)">${element.pfp
+    ? `<img src="${attachmentUrl(element.pfp)}" style="width:1.3rem;height:1.3rem;border-radius:50%;object-fit:cover">`
+    : `<div class="circle blue" style="width:1.3rem;height:1.3rem;font-size:0.6rem">${escapeHTML(element.name.charAt(0))}</div>`
+}</div>
