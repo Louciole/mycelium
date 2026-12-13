@@ -245,7 +245,7 @@ window.ensureCustomEmoji = ensureCustomEmoji
  * Check if scrolled to bottom and mark conversation notifications as read
  */
 function checkAndMarkConvAsRead() {
-    if (!global.state.activeConv) return
+    if (!global.state.activeConv || global.state.isServer || !window.placeOnScreen?.()) return
 
     const scrollable = document.querySelector('#content .scrollable.bottom-margin')
     if (!scrollable) return
@@ -253,29 +253,13 @@ function checkAndMarkConvAsRead() {
     // Check if scrolled to bottom (within 50px threshold)
     const isAtBottom = scrollable.scrollTop > -50
 
-    if (isAtBottom && global.user.notifs) {
-        // Find notification for current conversation
-        const notif = global.user.notifs.find(n => n.conversation === global.state.activeConv)
-
-        if (notif) {
-            // Call backend to delete the notification
-            const onload = function() {
-                try {
-                    // Remove notification from global.user.notifs array
-                    const index = global.user.notifs.findIndex(n => n.id === notif.id)
-                    if (index > -1) {
-                        global.user.notifs.splice(index, 1)
-                        setElement('global.user.notifs', global.user.notifs)
-                    }
-                } catch (e) {
-                    console.error("Error updating notifications:", e)
-                }
-            }
-
-            xhr(`consult_notifs?notif_id=${notif.id}`, onload, "POST")
-        }
-    }
+    if (isAtBottom) window.markConvRead?.(global.state.activeConv)
 }
+
+// Back on a tab whose open conv got messages while hidden: they're read now.
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkAndMarkConvAsRead()
+})
 
 function goToConv(convId){
     let targetElt
@@ -335,6 +319,7 @@ window.openCallConversation = openCallConversation
 function mobileDisplayContent(){
     document.body.style.setProperty('--pane-x', '-100vw')
     document.body.dataset.pane = 'content'
+    setTimeout(checkAndMarkConvAsRead)   // back on a conv that got messages meanwhile
 }
 window.mobileDisplayContent = mobileDisplayContent
 

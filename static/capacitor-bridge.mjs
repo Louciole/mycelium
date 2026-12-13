@@ -15,6 +15,8 @@
 
 import { channelRoute } from './routes.mjs';
 import { pageAccount } from './framework/account.mjs';
+// A namespace import: a /config cached by the service worker from before PUSH still loads
+import * as config from '/config';
 
 // ─── Guard: only activate when inside Capacitor ──────────────────────────────
 const isNative = !!(window.Capacitor?.isNativePlatform?.());
@@ -162,6 +164,8 @@ async function registerPush() {
     console.log('[cap-bridge] Push received (foreground):', notification);
     const payload = notification.data || {};
     if (!forActiveAccount(payload)) return;
+    // Read on another device (server.py sendReadPush): drop that place's notifications
+    if (payload.type === 'read') return removeDeliveredFor(payload);
 
     if (document.visibilityState === 'hidden' || payload.forceLocal) {
       // Messages get the reply / mark-as-read actions; calls get answer / decline.
@@ -187,17 +191,39 @@ async function registerPush() {
     if (!forActiveAccount(data)) return refuseForeignReply(action.actionId, data);
 
     if (action.actionId === 'reply' && action.inputValue) {
-      window.dispatchEvent(new CustomEvent('cap:quickReply', {
+      dispatchApp(new CustomEvent('cap:quickReply', {
         detail: { convId: data.convId, message: action.inputValue },
       }));
     } else if (action.actionId === 'mark_read') {
-      window.dispatchEvent(new CustomEvent('cap:markRead', {
-        detail: { convId: data.convId },
+      dispatchApp(new CustomEvent('cap:markRead', {
+        detail: { convId: data.convId, serverId: data.serverId },
       }));
     } else {
       handleNotificationNavigation(data);
     }
   });
+}
+
+/**
+ * Does this device get pushes for its notifications? The server must send them
+ * (/config PUSH: FCM set up, not DEBUG) and the device must have registered a token.
+ * Otherwise the app shows its own local notifications in the background.
+ */
+export function pushActive() {
+  return isNative && !!_pushToken && config.PUSH === true;
+}
+
+/** iOS: remove the delivered notifications of a place read elsewhere (Android: native). */
+async function removeDeliveredFor({ convId, serverId }) {
+  try {
+    const { PushNotifications } = getPlugins();
+    const { notifications } = await PushNotifications.getDeliveredNotifications();
+    const gone = (notifications || []).filter(n => String(n.data?.convId) === String(convId)
+      && String(n.data?.serverId ?? '') === String(serverId ?? ''));
+    if (gone.length) await PushNotifications.removeDeliveredNotifications({ notifications: gone });
+  } catch (e) {
+    console.warn('[cap-bridge] removeDeliveredNotifications failed:', e);
+  }
 }
 
 // ─── Local Notifications ──────────────────────────────────────────────────────
@@ -312,18 +338,18 @@ async function registerNotificationActions() {
 
     if (actionId === 'reply' && inputValue) {
       // Quick reply: send via existing WS infrastructure
-      window.dispatchEvent(new CustomEvent('cap:quickReply', {
+      dispatchApp(new CustomEvent('cap:quickReply', {
         detail: { convId: extra.convId, message: inputValue },
       }));
     } else if (actionId === 'mark_read') {
-      window.dispatchEvent(new CustomEvent('cap:markRead', {
-        detail: { convId: extra.convId },
+      dispatchApp(new CustomEvent('cap:markRead', {
+        detail: { convId: extra.convId, serverId: extra.serverId },
       }));
     } else if (actionId === 'answer') {
       handleNotificationNavigation(extra);
-      window.dispatchEvent(new CustomEvent('cap:answerCall', { detail: extra }));
+      dispatchApp(new CustomEvent('cap:answerCall', { detail: extra }));
     } else if (actionId === 'decline') {
-      window.dispatchEvent(new CustomEvent('cap:declineCall', { detail: extra }));
+      dispatchApp(new CustomEvent('cap:declineCall', { detail: extra }));
     } else {
       handleNotificationNavigation(extra);
     }
@@ -369,31 +395,68 @@ export async function callEnded() {
 async function setupDeepLinks() {
   const { App } = getPlugins();
 
-  App.addListener('appUrlOpen', (data) => {
-    console.log('[cap-bridge] Deep link:', data.url);
-    const url = new URL(data.url);
-    // A notification's link carries its account (NotificationHelper.contentIntent)
-    if (!forActiveAccount({ account: url.searchParams.get('account') })) return;
+  App.addListener('appUrlOpen', (data) => openAppUrl(data.url));
+}
 
-    // mycelium://invite/<token>
-    if (url.hostname === 'invite' || url.pathname.startsWith('/invite/')) {
-      const token = url.pathname.split('/').pop() || url.hostname;
-      window.dispatchEvent(new CustomEvent('cap:deepLinkInvite', { detail: { token } }));
-    }
+// A mycelium:// link: a notification tap (NotificationHelper.contentIntent, a
+// conversation shortcut) or an external invite link.
+function openAppUrl(href) {
+  console.log('[cap-bridge] Deep link:', href);
+  const url = new URL(href);
+  // A notification's link carries its account (NotificationHelper.contentIntent)
+  if (!forActiveAccount({ account: url.searchParams.get('account') })) return;
 
-    // mycelium://conv/<convId> — tapping a DM/message notification.
-    if (url.hostname === 'conv') {
-      const convId = url.pathname.split('/').pop() || url.hostname;
-      window.dispatchEvent(new CustomEvent('cap:navigateToConv', { detail: { convId } }));
-    }
+  // mycelium://invite/<token>
+  if (url.hostname === 'invite' || url.pathname.startsWith('/invite/')) {
+    const token = url.pathname.split('/').pop() || url.hostname;
+    dispatchApp(new CustomEvent('cap:deepLinkInvite', { detail: { token } }));
+  }
 
-    // mycelium://channel/<server>/<type>/<id>[/…]: a channel's route (routes.mjs)
-    if (url.hostname === 'channel') {
-      window.dispatchEvent(new CustomEvent('cap:deepLinkChannel', {
-        detail: { route: url.pathname.slice(1) },
-      }));
+  // mycelium://conv/<convId> — tapping a DM/message notification.
+  if (url.hostname === 'conv') {
+    const convId = url.pathname.split('/').pop() || url.hostname;
+    dispatchApp(new CustomEvent('cap:navigateToConv', { detail: { convId } }));
+  }
+
+  // mycelium://channel/<server>/<type>/<id>[/…]: a channel's route (routes.mjs)
+  if (url.hostname === 'channel') {
+    dispatchApp(new CustomEvent('cap:deepLinkChannel', {
+      detail: { route: url.pathname.slice(1) },
+    }));
+  }
+}
+
+// ─── App events (notification taps and actions, deep links) ──────────────────
+// main.mjs listens for them only once the app has booted (appEventsReady): a tap
+// that cold-starts the app, or lands while it boots, is kept until then instead
+// of being dispatched to nobody.
+let _appReady = false;
+const _pendingApp = [];
+function dispatchApp(event) {
+  if (_appReady) window.dispatchEvent(event);
+  else _pendingApp.push(event);
+}
+
+/** Called by main.mjs once its cap:* listeners are set: replays what came before. */
+export async function appEventsReady() {
+  if (_appReady) return;
+  if (isNative) {
+    // Cold start: the tapped notification's link is the launch intent's, which
+    // appUrlOpen never reports (it fires for later intents only). Once per launch:
+    // a reload of the page (update, account switch) must not jump back to it.
+    try {
+      const { App } = getPlugins();
+      const launch = await App.getLaunchUrl();
+      if (launch?.url && sessionStorage.getItem('cap_launch_url') !== launch.url) {
+        sessionStorage.setItem('cap_launch_url', launch.url);
+        openAppUrl(launch.url);
+      }
+    } catch (e) {
+      console.warn('[cap-bridge] getLaunchUrl failed:', e);
     }
-  });
+  }
+  _appReady = true;
+  for (const event of _pendingApp.splice(0)) window.dispatchEvent(event);
 }
 
 // ─── Status Bar + Safe Area ───────────────────────────────────
@@ -590,11 +653,11 @@ function handleNotificationNavigation(extra = {}) {
   if (extra.serverId && extra.channelType && extra.channelId) {
     // A channel message (message_helpers push payload); a vocal channel opens with its chat
     const rest = extra.channelType === 'vocal' ? ['chat'] : [];
-    window.dispatchEvent(new CustomEvent('cap:deepLinkChannel', {
+    dispatchApp(new CustomEvent('cap:deepLinkChannel', {
       detail: { route: channelRoute(extra.serverId, extra.channelType, extra.channelId, ...rest) },
     }));
   } else if (extra.convId) {
-    window.dispatchEvent(new CustomEvent('cap:navigateToConv', { detail: { convId: extra.convId } }));
+    dispatchApp(new CustomEvent('cap:navigateToConv', { detail: { convId: extra.convId } }));
   }
 }
 

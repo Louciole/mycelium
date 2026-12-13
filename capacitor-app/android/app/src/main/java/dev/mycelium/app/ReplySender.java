@@ -109,6 +109,43 @@ final class ReplySender {
         }).start();
     }
 
+    /**
+     * Mark a place read as `account` (the notification's): a DM/group conv
+     * (routes/messaging.py mark_conv_read) or, with a serverId, a channel (mark_channel_read).
+     */
+    static void markRead(final String account, final String convId, final String serverId,
+            final Callback callback) {
+        new Thread(() -> {
+            boolean ok = false;
+            HttpURLConnection conn = null;
+            try {
+                String cookie = CookieManager.getInstance().getCookie(BASE);
+                if (cookie != null && isForActiveAccount(account)) {
+                    String path = serverId != null
+                            ? "/mark_channel_read?channel_id=" + URLEncoder.encode(convId, "UTF-8")
+                            : "/mark_conv_read?conv_id=" + URLEncoder.encode(convId, "UTF-8") + "&client_id=";
+                    conn = (HttpURLConnection) new URL(BASE + path).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Cookie", cookie);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(15000);
+                    int code = conn.getResponseCode();
+                    ok = code >= 200 && code < 300;
+                    Log.d(TAG, "Mark read HTTP " + code);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Mark read failed", e);
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+            if (callback != null) {
+                callback.onResult(ok);
+            }
+        }).start();
+    }
+
     /** Forward a refreshed FCM token to the backend (best-effort). */
     static void registerToken(final String token) {
         new Thread(() -> {

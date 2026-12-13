@@ -1,6 +1,6 @@
-<div class="container">
-    <div class="item serveur" onclick="goTo('sec-selector','privateMessage',{'category':'currentTab' ,'event': event},false); goToConv(${element.conv.id})"></div>
+<div class="container conv-notif" id="conv-notif-${element.conversation}">
+    <div class="item serveur" onclick="goTo('sec-selector','privateMessage',{'category':'currentTab' ,'event': event},false); goToConv(${element.conversation})">${Subscribe('global.convs', (id = element.conversation) => convBubbleFace(id), 'conv-notif-face', {element: element.conversation})}</div>
     <div class="indicator smol"></div>
-    <span class="tooltip left">${escapeHTML(element.conv.name)}</span>
-    <div class="outlined notifIndicator">${element.n}</div>
+    ${Subscribe('global.convs', (id = element.conversation) => convBubbleName(id), 'tooltip left', {element: element.conversation})}
+    <div class="outlined notifIndicator">${element.number > 99 ? '99+' : element.number}</div>
 </div>

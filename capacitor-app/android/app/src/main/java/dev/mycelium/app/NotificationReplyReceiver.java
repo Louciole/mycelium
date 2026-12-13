@@ -20,6 +20,10 @@ public class NotificationReplyReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (MyceliumMessagingService.ACTION_MARK_READ.equals(intent.getAction())) {
+            markRead(context, intent);
+            return;
+        }
         Bundle results = RemoteInput.getResultsFromIntent(intent);
         if (results == null) {
             return;
@@ -58,5 +62,18 @@ public class NotificationReplyReceiver extends BroadcastReceiver {
             }
             pending.finish();
         });
+    }
+
+    /** "Mark as read": off the tray now, then read on the server (and so on the other devices). */
+    private void markRead(Context context, Intent intent) {
+        String convId = intent.getStringExtra(MyceliumMessagingService.EXTRA_CONV_ID);
+        String serverId = intent.getStringExtra(MyceliumMessagingService.EXTRA_SERVER_ID);
+        String account = intent.getStringExtra(MyceliumMessagingService.EXTRA_ACCOUNT);
+        if (convId == null) {
+            return;
+        }
+        NotificationHelper.cancel(context.getApplicationContext(), convId, serverId, account);
+        final PendingResult pending = goAsync();
+        ReplySender.markRead(account, convId, serverId, success -> pending.finish());
     }
 }

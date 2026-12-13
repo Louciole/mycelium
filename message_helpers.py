@@ -29,23 +29,42 @@ def notifyConvMessage(self,uid ,conv, message, client_id=None):
     avatar_url = avatar_push_url(self, sender_pfp)
     # Members who blocked the sender (groups; a DM is refused upstream): nothing reaches them
     blockers = self.blockers_of(uid)
+    # A group is a group conversation on the phone: titled, with its picture. Same rule as
+    # the app (conversation_element.html, convBubbleFace): private or 2 members = a DM.
+    conv_row = self.db.getSomething("conversation", conv["id"]) or {}
+    is_group = not conv_row.get("private", True) and len(members) > 2
+    names = {}
+    if is_group and not conv_row.get("name"):
+        with self.db.pool.connection() as c:
+            names = {r["id"]: r["display"] or "" for r in c.execute(
+                "SELECT id, display FROM mycelium_account WHERE id = ANY(%s)",
+                ([m["account"] for m in members],)).fetchall()}
 
     for user in members:
         if user["account"] != uid and user["account"] not in blockers:
-            self.sendNotification(user["account"], {"type": "message", "content": message})
-
-            # Push Notification for DM
-            self.sendPushNotification(user["account"], {
-                "title": sender_name,
-                "body": message.get("body", "New message"),
-                "data": {"type": "message", "convId": str(conv["id"]), "avatarUrl": avatar_url}
-            })
-
+            # Counted before the WS notif goes out: a tab reading the conv live clears
+            # it (mark_conv_read) and must not run before the increment.
             notif  = self.db.getFilters("offline_notifs", ["account", "=", user['account'], "and", "conversation", "=", conv["id"]])
             if notif != []:
                 self.db.edit("offline_notifs", notif[0]["id"], "number", notif[0]["number"] + 1)
             else :
                 self.db.insertDict("offline_notifs", {"account": user['account'] , "conversation": conv["id"]})
+
+            self.sendNotification(user["account"], {"type": "message", "content": message})
+
+            # Push Notification for DM
+            data = {"type": "message", "convId": str(conv["id"]), "avatarUrl": avatar_url,
+                    "senderId": str(uid)}
+            if is_group:
+                # Unnamed group: the other members' names, as the app shows it (getConvName)
+                data["groupTitle"] = conv_row.get("name") or ", ".join(
+                    n for a, n in names.items() if a != user["account"] and n) or "Groupe"
+                data["iconUrl"] = avatar_push_url(self, conv_row.get("pfp"))
+            self.sendPushNotification(user["account"], {
+                "title": sender_name,
+                "body": message.get("body", "New message"),
+                "data": data
+            })
 
 
 def _parseAttachments(message):
@@ -164,6 +183,26 @@ def post_system_message(self, actor, place_id, kind, params, body, icon=None, pl
     if notify_actor:
         self.sendNotification(actor, {"type": "message", "content": message})
     return message
+
+
+def member_channel_level(self, uid, channel, key):
+    """(muted, level) of one member for a channel, as notifyChannelMesage decides it:
+    a live mute (channel or category), then the level set on the channel, else on its
+    category, else the server's (default 1 = mentions only). `key`: the channel's
+    override/unread key (its place id for a vocal chat)."""
+    now = datetime.datetime.now()
+    with self.db.pool.connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM notification_override WHERE account = %s AND ((target = %s AND NOT is_category) "
+            "OR (target = %s AND is_category))", (uid, key, channel.get("category") or -1)).fetchall()
+        pref = conn.execute("SELECT level FROM notification_pref WHERE account = %s AND server = %s",
+                            (uid, channel["server"])).fetchone()
+    muted = any(o["muted"] and (o["muted_until"] is None or o["muted_until"] > now) for o in rows)
+    level = pref["level"] if pref else 1
+    for o in sorted(rows, key=lambda o: not o["is_category"]):   # the category's, then the channel's wins
+        if o["level"] is not None:
+            level = o["level"]
+    return muted, level
 
 
 def notifyChannelMesage(self, uid, channel, message, channel_type="textual", client_id=None):
@@ -306,6 +345,9 @@ def notifyChannelMesage(self, uid, channel, message, channel_type="textual", cli
                 "serverId": str(server_id),
                 "groupTitle": channel.get("name", "channel"),
                 "avatarUrl": avatar_url,
+                "senderId": str(uid),
+                # The conversation's face on the phone: the server's icon (Discord-style)
+                "iconUrl": avatar_push_url(self, (self.db.getSomething("server", server_id) or {}).get("pfp")),
                 "channelType": channel_type,
                 "channelId": str(channel["id"]),
             }

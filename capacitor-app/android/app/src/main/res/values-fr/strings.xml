@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="notif_reply">Répondre</string>
+    <string name="notif_mark_read">Marquer comme lu</string>
+    <string name="notif_you">Vous</string>
+    <string name="notif_reply_failed">Non envoyé — ouvrez l\'app pour réessayer</string>
+</resources>

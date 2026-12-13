@@ -35,6 +35,7 @@ public class MyceliumMessagingService extends FirebaseMessagingService {
     public static final String EXTRA_NOTIF_ID = "notifId";
     public static final String EXTRA_ACCOUNT = "account";
     public static final String ACTION_REPLY = "dev.carbonlab.mycelium.app.ACTION_REPLY";
+    public static final String ACTION_MARK_READ = "dev.carbonlab.mycelium.app.ACTION_MARK_READ";
 
     private static final String TAG = "MyceliumFCM";
 
@@ -47,6 +48,14 @@ public class MyceliumMessagingService extends FirebaseMessagingService {
 
         if (data == null || data.isEmpty()) {
             Log.w(TAG, "Ignoring message with no data payload (is the server sending data-only?)");
+            return;
+        }
+
+        // Read somewhere (in the app, another device, "Mark as read"): off the tray,
+        // whatever the app's state (server.py sendReadPush)
+        if ("read".equals(data.get("type"))) {
+            NotificationHelper.cancel(getApplicationContext(), data.get("convId"),
+                    data.get("serverId"), data.get("account"));
             return;
         }
 

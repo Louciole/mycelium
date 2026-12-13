@@ -11115,3 +11115,10 @@ body.offline [data-needs-network] {
 .mail-preview{ display: flex; flex-direction: column; gap: 0.4rem; padding: 0.8rem 1rem; background: var(--bg2); border-radius: 6px; }
 .mail-preview .muted{ display: inline-block; width: 3.5rem; }
 .mail-preview-body{ margin: 0.4rem 0 0; max-height: 16rem; overflow-y: auto; white-space: pre-wrap; word-break: break-word; font: inherit; line-height: 1.5; }
+
+/* First-column DM/group bubble (templates/convNotif.html): avatar or initials */
+.conv-notif .serveur { overflow: hidden; }
+.conv-notif-face { display: contents; }
+.conv-notif .serveur img { height: 100%; object-fit: cover; }
+/* A DM/group with unread messages in the DM list (its first-column bubble's twin) */
+#sec-selector .item.unread .ellipsis { color: var(--text); font-weight: 600; }

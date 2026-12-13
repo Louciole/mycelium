@@ -9,7 +9,7 @@ import secrets
 
 from vesta import Server, HTTPError
 from message_helpers import (notifyChannelMesage, notifyConvMessage, post_system_message, is_system_message,
-                             _lookupMessagePlace, notifyPlaceMembers, insert_message)
+                             _lookupMessagePlace, notifyPlaceMembers, insert_message, member_channel_level)
 from routes.conv_blocks import create_conv_block
 from routes.attachments import message_folder
 
@@ -161,15 +161,43 @@ def mark_channel_read(self, channel_id):
     for n in notif_rows:
         mentions_cleared += n.get("number", 1)
         self.db.deleteSomething("offline_notifs", n["id"])
+    if rows or notif_rows:
+        # Off the phones' notification trays too (a channel's thread is keyed by its server),
+        # only where a push went out: a mention, or every message at "All messages".
+        ch, _ = _lookupMessagePlace(self, cid)
+        if ch and (notif_rows or member_channel_level(self, uid, ch, cid) == (False, 0)):
+            self.sendReadPush(uid, cid, ch["server"])
     return json.dumps({"ok": True, "mentions_cleared": mentions_cleared})
 
 
 @Server.expose
-def consult_notifs(self, notif_id):
+def mark_conv_read(self, conv_id, client_id=None):
+    """Reading a DM/group conv clears its first-column bubble (offline_notifs row), on
+    every device: the account's other tabs get a "conv_read" notif (client_id: the
+    reading tab, left out, see Mycelium.notifyOwnDevices). No row: nothing to say."""
     uid = self.getUser()
-    if not self.db.getFilters("offline_notifs", ["account", "=", uid, "and", "id", "=", notif_id]):
+    with self.db.pool.connection() as conn:
+        cleared = conn.execute("DELETE FROM offline_notifs WHERE account = %s AND conversation = %s",
+                               (uid, int(conv_id))).rowcount
+    if cleared:
+        self.notifyOwnDevices(uid, {"type": "conv_read", "content": {"conversation": int(conv_id)}},
+                              "" if client_id is None else client_id)
+        self.sendReadPush(uid, int(conv_id))   # and off the phones' notification trays
+    return json.dumps({"ok": True, "cleared": cleared})
+
+
+@Server.expose
+def consult_notifs(self, notif_id):
+    """Legacy (app bundles from before mark_conv_read): clear one of the caller's bubbles by row id."""
+    uid = self.getUser()
+    with self.db.pool.connection() as conn:
+        row = conn.execute("DELETE FROM offline_notifs WHERE id = %s AND account = %s RETURNING conversation",
+                           (int(notif_id), uid)).fetchone()
+    if not row:
         raise HTTPError(self.response, 403, "forbidden")
-    self.db.deleteSomething("offline_notifs", notif_id)
+    self.notifyOwnDevices(uid, {"type": "conv_read", "content": {"conversation": row["conversation"]}}, "")
+    self.sendReadPush(uid, row["conversation"])
+    return json.dumps({"ok": True})
 
 
 @Server.expose

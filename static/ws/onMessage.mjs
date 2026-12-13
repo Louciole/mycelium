@@ -1,9 +1,9 @@
 import global from "../framework/global.mjs";
 import {xhr} from "../framework/templating.mjs";
-import {displayNotif, postWS} from "../main.mjs";
+import {displayNotif, postWS, placeOnScreen, playNotifSound} from "../main.mjs";
 import {setElement, pushElement, deleteElement, addElement} from "../framework/vesta.mjs";
 import {handleMessageGroup, bumpConvActivity, isBlockedUser} from "../crud.mjs";
-import { notifyMessage, setBadge, callStarted, callEnded, isNative } from "../capacitor-bridge.mjs";
+import { notifyMessage, setBadge, callStarted, callEnded, isNative, pushActive } from "../capacitor-bridge.mjs";
 import {isPlaceSilenced} from "../notif-overrides.mjs";
 
 // Second half of the WS handshake: trade the connectionId of a "register_request"
@@ -80,18 +80,24 @@ export async function onMessage(event) {
                     const own = content.sender === global.user?.id
                     // Already here: our own send whose socket the server couldn't leave out
                     if (global.convs?.[content.place]?.messages?.[content.id] !== undefined) break
-                    if(message.content.content.place === global.state.activeConv){
-                        handleMessageGroup(message.content.content)
-                        addElement('global.convs['.concat(message.content.content.place,'].messages'), message.content.content)
+                    const active = content.place === global.state.activeConv
+                    if (active) {
+                        handleMessageGroup(content)
+                        addElement('global.convs['.concat(content.place,'].messages'), content)
                         // Keep the user pinned to the bottom, or surface a pill if
                         // they've scrolled up, instead of yanking the viewport.
                         window.onConvMessageArrived?.()
-                        // Reading live: keep the server-side read state in sync so the
-                        // channel doesn't re-appear unread on the next reload.
-                        if (isChannel && document.visibilityState === 'visible') {
-                            window.markChannelRead?.(content.place, content.server)
-                        }
-                    }else if (!own){
+                    }
+                    if (own) {
+                        // Ours, from another of our devices: nothing to flag
+                    } else if (active && placeOnScreen()) {
+                        // Reading live: keep the server-side read state in sync so the place
+                        // doesn't re-appear unread on the next reload (a DM's row was counted)
+                        if (isChannel) window.markChannelRead?.(content.place, content.server)
+                        else window.markConvRead?.(content.place, true)
+                    } else {
+                        // Not in front of the user (another place, tab hidden, or the phone back
+                        // on the list with this conv still "active"): unread + notification
                         if (content.vocal !== undefined) {
                             // Vocal channel chat: no unread marker in the sidebar yet
                             // (its @mentions still ping through the "mention" event).
@@ -114,22 +120,28 @@ export async function onMessage(event) {
                             // DM/group conv: every message is a notification
                             displayNotif(message.content)
                         }
-                        // Native notification when app is in background
-                        // (skip channels the user has muted locally)
+                        // In the background, the phone's notification is the push's
+                        // (MyceliumMessagingService, also when the socket is still up): no local
+                        // one too, it showed every message twice. Without pushes (no token, a
+                        // server without FCM) the app shows its own.
                         if (isNative && document.visibilityState === 'hidden' && !(isChannel && isPlaceSilenced(content.place, content.server))) {
-                            const sender = global.users?.[message.content.content.sender];
-                            const convName = global.convs?.[message.content.content.place]?.name || 'Mycelium';
-                            notifyMessage({
-                                title: sender?.display ? `${sender.display} — ${convName}` : convName,
-                                body: message.content.content.body || '📎 Attachment',
-                                extra: { convId: message.content.content.place },
-                            });
-                            // Increment badge
-                            const currentBadge = (window.__badgeCount || 0) + 1;
-                            window.__badgeCount = currentBadge;
-                            setBadge(currentBadge);
+                            if (!pushActive()) {
+                                const sender = global.users?.[content.sender];
+                                const convName = global.convs?.[content.place]?.name || 'Mycelium';
+                                notifyMessage({
+                                    title: sender?.display ? `${sender.display} — ${convName}` : convName,
+                                    body: content.body || '📎 Attachment',
+                                    extra: { convId: content.place, ...(isChannel ? { serverId: content.server } : {}) },
+                                });
+                            }
+                            window.__badgeCount = (window.__badgeCount || 0) + 1;
+                            setBadge(window.__badgeCount);
                         }
                     }
+                    break;
+                case "conv_read":
+                    // Read on another of our tabs/devices (routes/messaging.py mark_conv_read)
+                    window.clearConvNotif?.(message.content.content.conversation)
                     break;
                 case "reaction_updated":
                     const reactionData = message.content.content;
@@ -145,15 +157,13 @@ export async function onMessage(event) {
                     // Server-channel notification: play sound, and (for real @mentions,
                     // badge=true) bump the server's red mention badge.
                     const mention = message.content.content
-                    const viewing = mention.channel_id === global.state.activeConv && document.visibilityState === 'visible'
+                    const viewing = mention.channel_id === global.state.activeConv && placeOnScreen()
                     if (viewing) {
                         // Already reading this channel — just clear the server-side state.
                         window.markChannelRead?.(mention.channel_id, mention.server_id)
                         break
                     }
-                    if (global.user?.status?.mode !== 2) {
-                        new Audio('static/sounds/notification.mp3').play().catch(() => {})
-                    }
+                    playNotifSound()
                     // badge !== false: real @mentions set badge=true; "All Messages"
                     // sets badge=false. Default to badging when the field is absent so
                     // an older backend payload still updates the count.

@@ -1,6 +1,7 @@
 import fastpysgi
 from vesta import Server, HTTPError, HTTPRedirect
 import asyncio
+import concurrent.futures
 import json
 import os
 import datetime
@@ -71,12 +72,14 @@ class Mycelium(ForumMixin, Server):
         self.drive.start_upload_sweeper()   # abandoned chunked uploads (driveManager.py)
         self._refreshAdminCache()  # Initialize admin cache
 
+        self.push_enabled = False   # FCM/APNs pushes go out (sendPushNotification); /config tells the app
         if not self.config.getboolean("server", "DEBUG"):
             cred_path = os.path.join(PATH, "serviceAccountKey.json")
             if os.path.exists(cred_path):
                 try:
                     cred = credentials.Certificate(cred_path)
                     firebase_admin.initialize_app(cred)
+                    self.push_enabled = True
                     print("Firebase Admin SDK initialized successfully")
                 except Exception as e:
                     print(f"Failed to initialize Firebase Admin SDK: {e}")
@@ -106,9 +109,38 @@ class Mycelium(ForumMixin, Server):
         data: dict with 'title', 'body', and optional 'data' dict
         """
         # Do not send notifications in DEBUG mode
-        if self.config.getboolean("server", "DEBUG"):
+        if self.config.getboolean("server", "DEBUG") or not getattr(self, "push_enabled", False):
             return
+        self._pushInBackground(self._sendPushNow, uid, data)
 
+    # FCM sends are network round trips (100+ ms): never on the single HTTP thread. One
+    # worker: a place's message push always leaves before its read push (sendReadPush).
+    _push_pool = None
+
+    def _pushInBackground(self, fn, *args):
+        if Mycelium._push_pool is None:
+            Mycelium._push_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="push")
+        Mycelium._push_pool.submit(self._runPush, fn, *args)
+
+    @staticmethod
+    def _runPush(fn, *args):
+        try:
+            fn(*args)
+        except Exception as e:
+            print(f"Error sending push notifications: {e}")
+
+    def _sendMulticast(self, message, tokens):
+        """Send, and forget the tokens FCM says are gone (app uninstalled, token rotated)."""
+        response = messaging.send_each_for_multicast(message)
+        if response.failure_count > 0:
+            print(f"Failed to send {response.failure_count} push notifications")
+            for idx, resp in enumerate(response.responses):
+                if not resp.success and (isinstance(resp.exception, messaging.UnregisteredError)
+                                         or getattr(resp.exception, "code", None) == 'messaging/registration-token-not-registered'):
+                    self.db.deleteSomething("device_token", tokens[idx], "token")
+        return response
+
+    def _sendPushNow(self, uid, data):
         # Get user's tokens
         tokens_records = self.db.getFilters("device_token", ["account", "=", uid])
         if not tokens_records:
@@ -160,18 +192,34 @@ class Mycelium(ForumMixin, Server):
                 tokens=tokens,
             )
 
-            response = messaging.send_each_for_multicast(message)
-
-            if response.failure_count > 0:
-                print(f"Failed to send {response.failure_count} push notifications")
-                for idx, resp in enumerate(response.responses):
-                    if not resp.success:
-                        # Check error code and delete if 'registration-token-not-registered'
-                        err_code = resp.exception.code
-                        if err_code == 'messaging/registration-token-not-registered':
-                             self.db.deleteSomething("device_token", tokens[idx], "token")
+            self._sendMulticast(message, tokens)
         except Exception as e:
             print(f"Error sending push notifications: {e}")
+
+    def sendReadPush(self, uid, conv_id, server_id=None):
+        """A place was read on one of uid's devices: data-only push so every phone of
+        uid's drops its notification for it (MyceliumMessagingService, type "read").
+        No alert and no sound: an iOS background push (priority 5, push-type background,
+        as APNs requires for content-available only), read by capacitor-bridge.mjs."""
+        if self.config.getboolean("server", "DEBUG") or not getattr(self, "push_enabled", False):
+            return
+        self._pushInBackground(self._sendReadPushNow, uid, conv_id, server_id)
+
+    def _sendReadPushNow(self, uid, conv_id, server_id):
+        tokens = [t["token"] for t in self.db.getFilters("device_token", ["account", "=", uid]) or []]
+        if not tokens:
+            return
+        data = {"type": "read", "convId": str(conv_id), "account": str(uid)}
+        if server_id is not None:
+            data["serverId"] = str(server_id)
+        self._sendMulticast(messaging.MulticastMessage(
+            data=data,
+            android=messaging.AndroidConfig(priority="high"),
+            apns=messaging.APNSConfig(
+                headers={"apns-priority": "5", "apns-push-type": "background"},
+                payload=messaging.APNSPayload(aps=messaging.Aps(content_available=True))),
+            tokens=tokens,
+        ), tokens)
 
     @Server.expose
     def index(self):
@@ -201,9 +249,13 @@ class Mycelium(ForumMixin, Server):
 
     def _configJs(self):
         ws_url = self.config.get("NOTIFICATION", "DEBUG_URL" if self.config.getboolean("server", "DEBUG") else "URL")
+        # PUSH: this server sends FCM/APNs pushes (not in DEBUG): without them the app shows
+        # its own local notifications in the background (capacitor-bridge.mjs pushActive)
+        push = bool(getattr(self, "push_enabled", False))
         return (f"const WEBSOCKETS = {json.dumps(ws_url)};\n"
                 f"const CONTENT_ORIGIN = {json.dumps(self.content_origin())};\n"
-                "export {WEBSOCKETS, CONTENT_ORIGIN}")
+                f"const PUSH = {json.dumps(push)};\n"
+                "export {WEBSOCKETS, CONTENT_ORIGIN, PUSH}")
 
     # What the service worker precaches: the app's CODE (static/sw.js reads it as PRECACHE). Fonts, images
     # and sounds are cached as they are used (the 25 MB emoji font has no place in an install); uploads
