@@ -20,6 +20,7 @@ const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/")
 export function attachmentUrl(path) {
     if (!path || path === "null" || path === "undefined") return ""
     path = String(path)
+    if (path.startsWith("/static/")) return path
     if (!CONTENT_ORIGIN) return "/static/attachments/" + encodePath(path)
     if (path.includes("/")) return "/attachment?path=" + encodeURIComponent(path)
     return CONTENT_ORIGIN + "/" + encodePath(path)

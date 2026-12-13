@@ -57,8 +57,8 @@ async function reportRequest(page, trigger) {
 const BANS_TAB = '#server-params .item[onclick*="openModerationSettings"]';
 
 // Open a specific member's profile card (the member-list surface) and return the
-// #profileInfo locator, where the moderation actions render. All test users share
-// the "Mycelium User" display name, so we target the entry by its onclick id.
+// #profileInfo locator, where the moderation actions render. Test users get random
+// display names (which can collide), so we target the entry by its onclick id.
 async function openServerReady(page, serverId) {
     await openServerFromSidebarById(page, serverId);
     await expectServerLoadedWithDefaultChannel(page, serverId);

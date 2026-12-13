@@ -15,7 +15,7 @@ def avatar_push_url(self, pfp):
     itself, without cookies: avatars are public files), "" without one."""
     if not pfp:
         return ""
-    url = self.content_url(pfp)
+    url = pfp if pfp.startswith("/static/") else self.content_url(pfp)
     return url if url.startswith("http") else "https://mycelium.carbonlab.dev" + url
 
 

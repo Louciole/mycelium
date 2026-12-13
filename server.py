@@ -22,6 +22,7 @@ from callManager import CallManager
 from driveManager import DriveManager
 from forumManager import ForumMixin
 from message_helpers import _lookupMessagePlace
+from default_profile import random_display_name, random_default_pfp
 from constants import PATH, USER_STORAGE_QUOTA, SERVER_STORAGE_QUOTA
 import mailer
 import mail_worker
@@ -290,7 +291,9 @@ class Mycelium(ForumMixin, Server):
 
     def onLogin(self, uid):
         if not self.db.getSomething("mycelium_account", uid):
-            self.db.insertDict("mycelium_account", {"id": uid, "username": '#' + str(uid)})
+            self.db.insertDict("mycelium_account", {"id": uid, "username": '#' + str(uid),
+                                                    "display": random_display_name(),
+                                                    "pfp": random_default_pfp()})
         if not self.db.getSomething("status", uid):
             self.db.insertDict("status", {"id": uid})
 
