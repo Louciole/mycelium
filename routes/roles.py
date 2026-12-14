@@ -114,7 +114,6 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
         server = self.db.getSomething("server", server_id)
         perms = _validated_permissions(self, uid, server_id, value, server.get("default_permissions"), everyone=True)
         self.db.edit("server", server_id, "default_permissions", json.dumps(perms))
-        self.invalidateAdminCache()
         return json.dumps({"status": "ok", "permissions": perms})
 
     role = self.db.getSomething("role", _int(self, targetId, "targetId"))
@@ -127,7 +126,6 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
         for row in self.db.getFilters("role_attribution", ["role", "=", role["id"]]) or []:
             self.db.deleteSomething("role_attribution", row["id"])
         self.db.deleteSomething("role", role["id"])
-        self.invalidateAdminCache()
         return json.dumps({"status": "ok"})
 
     if action in ("attribute", "unattribute"):
@@ -141,7 +139,6 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
         else:
             for row in self.db.getFilters("role_attribution", ["account", "=", account_id, "and", "role", "=", role["id"]]) or []:
                 self.db.deleteSomething("role_attribution", row["id"])
-        self.invalidateAdminCache()
         return json.dumps({"status": "ok"})
 
     if field == "name":
@@ -160,7 +157,6 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
     if field == "permissions":
         perms = _validated_permissions(self, uid, server_id, value, role["permissions"])
         self.db.edit("role", role["id"], "permissions", json.dumps(perms))
-        self.invalidateAdminCache()
         return json.dumps({"status": "ok", "permissions": perms})
 
     raise HTTPError(self.response, 400, "invalid action or field")
@@ -214,7 +210,6 @@ def add_role_members(self, server_id, role_id, members):
         raise HTTPError(self.response, 400, "not a member of this server")
 
     added = [a for a in dict.fromkeys(accounts) if _attribute(self, server_id, a, role["id"])]
-    self.invalidateAdminCache()
     notify_permissions_changed(self, server_id, exclude=uid)
     return json.dumps({"status": "ok", "added": added})
 

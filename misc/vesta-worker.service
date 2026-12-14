@@ -1,0 +1,28 @@
+[Unit]
+Description=[NAME] worker (jobs, periodic tasks)
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+# [USER]: [server] SERVICE_USER of server.ini, else whoever runs `vesta service setup`
+User=[USER]
+# [PATH]: for a project deployed by `vesta deploy`, ROOT/current (restarted at each deploy)
+WorkingDirectory=[PATH]
+ExecStart=[PATH]/venv/bin/python [PATH]/server.py --worker
+Restart=always
+RestartSec=3
+# SIGTERM: the jobs in hand finish (or go back to the queue), then it exits
+KillSignal=SIGTERM
+TimeoutStopSec=60
+# uploads must stay readable by nginx (www-data)
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

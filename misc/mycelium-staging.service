@@ -3,15 +3,20 @@ Description=Mycelium staging : a shitty Discord clone by Lou ! (staging)
 After=network.target postgresql.service
 
 [Service]
-Type=simple
+# ready once the app has started (vesta: sd_notify READY=1)
+Type=notify
+NotifyAccess=main
 # The deploy (rsync --delete, the DB reset's cleanup) runs as the CI runner: the files the
 # app creates (uploads_tmp, static/attachments, mailing/*.fernet) must be its own.
 User=gitlab-runner
 Group=gitlab-runner
-Restart=always
+Restart=on-failure
 WorkingDirectory=/opt/mycelium-staging
 ExecStart=/opt/mycelium-staging/venv/bin/python /opt/mycelium-staging/server.py
-KillSignal=SIGINT
+# SIGTERM: requests in flight end, sockets are closed with 1012 (clients reconnect)
+KillSignal=SIGTERM
+# uvicorn's drain (25 s), the embedded worker's job and queued mails (10 s), a mail send (10 s)
+TimeoutStopSec=60
 # prod uses ExecStopPost=-/usr/bin/fuser -k <port>/tcp; staging's port lives in
 # /etc/mycelium/staging.ini ([server] PORT) — keep it distinct from prod.
 

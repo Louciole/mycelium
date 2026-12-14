@@ -5,28 +5,8 @@ import {setElement, pushElement, deleteElement, addElement} from "../framework/v
 import {handleMessageGroup, bumpConvActivity, isBlockedUser} from "../crud.mjs";
 import { notifyMessage, setBadge, callStarted, callEnded, isNative, pushActive } from "../capacitor-bridge.mjs";
 import {isPlaceSilenced} from "../notif-overrides.mjs";
-
-// Second half of the WS handshake: trade the connectionId of a "register_request"
-// for a clientID. A socket the server could not authenticate (closed server-side,
-// request handled by another process...) is useless, so close it: the framework's
-// onclose reconnects and registers again instead of leaving the app loading forever.
-function authenticateWebSocket(connectionId, onAuthenticated) {
-    const socket = global.state.websocket
-    const retry = (reason) => {
-        console.error("[WS] authWS failed (" + reason + "), reconnecting")
-        if (socket.readyState === WebSocket.OPEN) socket.close(4000, "authWS failed")
-    }
-
-    const request = xhr("authWS?connectionId=".concat(connectionId), function () {
-        if (socket !== global.state.websocket || socket.readyState !== WebSocket.OPEN) return
-        if (this.status !== 200) return retry(this.status)
-        global.state.clientID = JSON.parse(this.responseText)
-        onAuthenticated()
-        // A reconnection in the middle of a call: carry the call over to this socket
-        global.state.callManager?.resyncAfterReconnect()
-    })
-    request.onerror = () => retry("network error")
-}
+import {checkForUpdate} from "../sw-update.mjs";
+import * as config from "/config";   // a namespace: an older cached /config without RELEASE still links
 
 // Occupant list of a vocal channel, on the server it belongs to (the event can
 // concern a server other than the one on screen).
@@ -60,9 +40,13 @@ export async function onMessage(event) {
         case "note_error":
             window.onNoteError?.(message)
             break
-        case "register_request":
-            //TODO handle multiserver xhr with the received servID
-            authenticateWebSocket(message.connectionId, postWS)
+        case "hello":
+            // The socket is registered (framework/websockets.mjs set global.state.clientID)
+            postWS()
+            // A reconnection in the middle of a call: carry the call over to this socket
+            global.state.callManager?.resyncAfterReconnect()
+            // Served by another release than this page's code: a deploy happened, look for the update
+            if (message.release && config.RELEASE && message.release !== config.RELEASE) checkForUpdate()
             break
         case "notif":
             switch (message.content.type){

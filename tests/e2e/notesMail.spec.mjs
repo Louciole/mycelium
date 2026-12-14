@@ -7,7 +7,7 @@ import { setupServer, openServer, createRole, giveRole } from './helpers/permiss
 
 // Notes › mail block (routes/mail_blocks.py, mail_worker.py, static/workspaces/mailBlock.mjs).
 // The server runs in DEBUG: its sending address is on a .test host, so every mail lands in
-// mailer.CAPTURED (read back with get_debug_mails); "bounce…" recipients are refused for
+// mailer.captured(), on disk: the worker sends them (read back with get_debug_mails); "bounce…" recipients are refused for
 // good (550), "full…" ones for now (452). The worker sends .test mails without pacing.
 
 const TEST_TIMEOUT = 150000;

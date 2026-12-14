@@ -14,10 +14,15 @@
  *   node tests/e2e/frontServer.mjs          (started by playwright.config.mjs)
  *   E2E_FRONT_PORT=8808  E2E_APP_URL=http://127.0.0.1:9876
  *
- * The websocket doesn't go through here: the client connects to the URL /config
- * gives it (ws://localhost:9888 in DEBUG).
+ * Several app processes, like nginx in production (round robin):
+ *   E2E_APP_URL=http://127.0.0.1:9876,http://127.0.0.1:9877   one request each, in turn
+ *   E2E_WS_PORT=9888 E2E_WS_TARGETS=9890,9891                 the websocket port /config gives
+ *       (ws://localhost:9888 in DEBUG) is then this server's: each connection goes to the next
+ *       instance's websocket port (a plain TCP relay; the instances run with --ws-port 9890..)
+ * Without E2E_WS_PORT the websocket doesn't go through here: the client connects to the app.
  */
 import http from 'node:http';
+import net from 'node:net';
 import { createReadStream, readFileSync } from 'node:fs';
 import { stat, readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -29,7 +34,9 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const STATIC_ROOT = path.join(ROOT, 'static');
 const ATTACHMENTS_ROOT = path.join(STATIC_ROOT, 'attachments');
 const PORT = Number(process.env.E2E_FRONT_PORT || 8808);
-const APP = new URL(process.env.E2E_APP_URL || 'http://127.0.0.1:9876');
+const APPS = (process.env.E2E_APP_URL || 'http://127.0.0.1:9876').split(',').map((u) => new URL(u.trim()));
+let turn = 0;
+const nextApp = () => APPS[turn++ % APPS.length];
 
 const MIME = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -120,6 +127,7 @@ async function serveFile(req, res, file, root, headers = {}) {
 }
 
 function proxy(req, res) {
+    const APP = nextApp();
     const upstream = http.request({
         host: APP.hostname, port: APP.port, method: req.method, path: req.url,
         headers: req.headers, agent,
@@ -191,7 +199,24 @@ const server = http.createServer((req, res) => {
     }
 });
 server.keepAliveTimeout = 30000;
-server.listen(PORT, () => console.log(`E2E front server on http://localhost:${PORT} -> ${APP.origin}`));
+server.listen(PORT, () => console.log(`E2E front server on http://localhost:${PORT} -> ${APPS.map((a) => a.origin).join(', ')}`));
+
+// The websockets, spread over the instances like HTTP (nginx: an upstream of their ws ports)
+const WS_TARGETS = (process.env.E2E_WS_TARGETS || '').split(',').filter(Boolean).map(Number);
+if (process.env.E2E_WS_PORT && WS_TARGETS.length) {
+    let wsTurn = 0;
+    net.createServer((client) => {
+        const target = WS_TARGETS[wsTurn++ % WS_TARGETS.length];
+        const upstream = net.connect(target, APPS[0].hostname);
+        client.pipe(upstream).pipe(client);
+        const close = () => { client.destroy(); upstream.destroy(); };
+        client.on('error', close);
+        upstream.on('error', close);
+        client.on('close', close);
+        upstream.on('close', close);
+    }).listen(Number(process.env.E2E_WS_PORT), () =>
+        console.log(`E2E websocket relay on :${process.env.E2E_WS_PORT} -> ${WS_TARGETS.join(', ')}`));
+}
 
 // The content site, when it's a local one.
 const contentUrl = CONTENT.origin ? new URL(CONTENT.origin) : null;

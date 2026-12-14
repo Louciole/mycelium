@@ -11,6 +11,9 @@
 // A namespace import: a /config the service worker cached before CONTENT_ORIGIN
 // existed still loads (a named import of a missing export would break the boot).
 import * as config from "/config"
+import {exemptFromRelease} from "/static/framework/release.mjs"
+
+exemptFromRelease("/attachment")   // a redirect to the content site: no X-Vesta-Release (a preflight there)
 
 const CONTENT_ORIGIN = (config.CONTENT_ORIGIN || "").replace(/\/$/, "")
 

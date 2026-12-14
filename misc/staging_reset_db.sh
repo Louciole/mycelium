@@ -20,7 +20,7 @@ check_staging_ini_dbs
 
 # stopping frees the DB connections before the drop
 echo ">> stopping $SERVICE"
-$SYSTEMCTL stop "$SERVICE"
+$SYSTEMCTL stop "$SERVICE" "$WORKER"
 
 # Both databases dropped and recreated as the staging role, tables, demo data (db/demo_*.sql),
 # uploaded files (static/attachments, uploads_tmp) emptied with them: vesta >= 1.3.8, which
@@ -30,4 +30,4 @@ cp "$STAGING_INI" "$APP_DIR/server.ini"
 vesta db rebuild "${EMPTY[@]}"
 
 echo ">> starting $SERVICE"
-$SYSTEMCTL start "$SERVICE"
+$SYSTEMCTL start "$SERVICE" "$WORKER"

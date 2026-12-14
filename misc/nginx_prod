@@ -1,3 +1,8 @@
+# [ROOT]/nginx/releases.conf is written by `vesta deploy`: an upstream per live release (its bank
+# of mycelium@<port> instances) and the maps from the release a page runs (X-Vesta-Release, or
+# ?release= on the websocket) to its upstream and static files. Deploy once before `vesta nginx setup`.
+include [ROOT]/nginx/releases.conf;
+
 server{
     listen 80;
     listen [::]:80;   # the origin is IPv6-only (b0.carbonlab.dev): Cloudflare comes in over IPv6
@@ -12,7 +17,7 @@ server{
     location /static/ {
         autoindex off;
         expires -1;
-        root [PATH];
+        root $vesta_[SLUG]_static;   # the release the page runs (new pages: the live one)
     }
 
     # User uploads are never served from the app's origin: they live on the content
@@ -26,9 +31,12 @@ server{
     location / {
         client_max_body_size 100M;
         proxy_set_header Host $host;
-        proxy_pass "http://127.0.0.1:[SERV-PORT]";
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";   # keepalive to the instances
+        proxy_pass http://$vesta_[SLUG]_http;
         proxy_redirect off;
-        proxy_request_buffering off;
+        # buffered (the default): a slow upload is nginx's to wait for, never an instance's loop
+        proxy_request_buffering on;
     }
 }
 
@@ -89,10 +97,11 @@ server{
     server_name ws.carbonlab.dev;
     location / {
         proxy_set_header Host $host;
-        proxy_pass "http://127.0.0.1:[WS-PORT]";
+        proxy_pass http://$vesta_[SLUG]_ws;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "Upgrade";
+        proxy_read_timeout 1h;
         proxy_redirect off;
     }
 }

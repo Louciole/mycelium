@@ -2,6 +2,7 @@
 //
 // The server prepends VERSION and PRECACHE to this file (server.py sw(), sw_manifest()):
 //   const VERSION = "<hash of the manifest>";
+//   const RELEASE = "<rev>";                 // the release that served it (Vesta)
 //   const PRECACHE = [[url, revision], …];   // the app's code, revision = content hash
 // so a deploy changes these bytes by itself, and the browser installs the new worker. Nothing to bump.
 //
@@ -51,7 +52,9 @@ async function precache() {
         // would be kept under the new revision, then copied from version to version. (Not on the app's
         // routes — /channels, /config, /templates: the CDN doesn't cache them, and they take no such parameter.)
         const source = url.startsWith('/static/') ? `${url}?rev=${revision}` : url;
-        const res = await fetch(source, { cache: 'reload', credentials: 'same-origin' });
+        // X-Vesta-Release: during a rolling deploy, nginx serves this release's files (the one that served
+        // this worker), not the previous one's still running
+        const res = await fetch(source, { cache: 'reload', credentials: 'same-origin', headers: { 'X-Vesta-Release': RELEASE } });
         // A redirect (e.g. /channels to the login page) or an error is not the asset: the install fails
         if (!res.ok || res.redirected) throw new Error(`[sw] precache ${url}: ${res.status}${res.redirected ? ' (redirected)' : ''}`);
         await cache.put(url, res);

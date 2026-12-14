@@ -1,9 +1,11 @@
 """Sends the mail blocks' queue (mail_delivery, filled by routes/mail_blocks.py).
 
-One daemon thread per server process, on a connection of its own (not the pool's: it
-holds an advisory lock, so a second process doesn't send the same queue). Each round, per
-sending address: one SMTP session, at most BATCH mails, PACE seconds apart, at most
-HOURLY_CAP an hour — mailbox providers throttle (or block) faster senders.
+Rounds run in the worker process (vesta jobs): a "mail.round" job when something was queued
+or resumed (wake()), every IDLE seconds otherwise, on a connection of its own holding an
+advisory lock (two workers during a deploy never send the same queue). Per sending address:
+one SMTP session, at most BATCH mails, PACE seconds apart, at most HOURLY_CAP an hour —
+mailbox providers throttle (or block) faster senders. A round stops after SLICE seconds and
+queues the next one, so the worker's other jobs (push notifications) never wait long.
 
 What happens to a mail:
   sent      → sent_at, and the campaign's "Mail envoyé le" cell of its row gets the date
@@ -15,12 +17,11 @@ What happens to a mail:
   the process stopped while sending → unknown, never sent again (it may have left)
 """
 import datetime
-import threading
 import time
-import traceback
 
 import psycopg
 from psycopg.rows import dict_row
+from vesta import job, every
 
 import mailer
 
@@ -31,12 +32,9 @@ MAX_ATTEMPTS = 3
 RETRY_AFTER = 3600
 CONNECT_RETRY = 600
 IDLE = 60
+SLICE = 8   # seconds a round may send for
 LOCK = 0x6D61696C   # pg advisory lock key ("mail")
 PUBLIC_URL = "https://mycelium.carbonlab.dev"
-
-_wake = threading.Event()
-_thread = None
-
 
 def unsubscribe_headers(url):
     """RFC 2369 + RFC 8058: the mail client's own "unsubscribe" button, one click (a POST)."""
@@ -48,60 +46,51 @@ def unsubscribe_url(config, server_id, address):
     return f"{base}/mail_unsubscribe?t={mailer.unsubscribe_token(server_id, address)}"
 
 
-def wake():
-    """Something is due now (a send was queued or resumed)."""
-    _wake.set()
-
-
-def start(server):
-    global _thread
-    if _thread is None:
-        _thread = threading.Thread(target=_loop, args=(server,), daemon=True, name="mail-worker")
-        _thread.start()
+def wake(server):
+    """Something is due now (a send was queued or resumed): a round, in the worker. One queued
+    round at most (unique): wakes, the periodic round and a round's follow-up never pile up."""
+    server.enqueue("mail.round", unique=True)
 
 
 def _connect(server):
-    """The worker's connection, holding the lock — or None when another process has it."""
+    """The round's connection, holding the lock — or None when another worker has it."""
     conn = psycopg.connect(**server.db.pool.kwargs)
     if not conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (LOCK,)).fetchone()["ok"]:
         conn.close()
         return None
-    # Nobody else sends: what is still "sending" was cut by a stop of this server
+    # Nobody else sends: what is still "sending" was cut by a stop of a worker
     conn.execute("UPDATE mail_delivery SET status = 'unknown', error = 'interrupted' WHERE status = 'sending'")
     return conn
 
 
-def _loop(server):
-    conn = None
-    while True:
-        wait = IDLE
-        try:
-            if conn is None or conn.closed:
-                conn = _connect(server)
-            if conn is not None:
-                wait = run_round(server, conn)
-        except Exception:
-            traceback.print_exc()
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-            conn = None
-            wait = 30
-        _wake.wait(wait)
-        _wake.clear()
+@job("mail.round", retries=0)
+def _round_job(server, payload=None):
+    conn = _connect(server)
+    if conn is None:
+        return
+    try:
+        wait = run_round(server, conn, deadline=time.monotonic() + SLICE)
+    finally:
+        conn.close()
+    if wait < IDLE:   # more is due before the periodic round: its own round, then
+        server.enqueue("mail.round", delay=max(wait, PACE if wait == 0 else wait), unique=True)
 
 
-def run_round(server, conn, pace=None):
-    """Send what is due, per address. Returns the seconds until something else is."""
+@every(IDLE)
+def _periodic_round(server):
+    _round_job(server)
+
+
+def run_round(server, conn, pace=None, deadline=None):
+    """Send what is due, per address, until `deadline` (time.monotonic()). Returns the seconds
+    until something else is (0: more is due now)."""
     _finish(conn)
     identities = [r["identity"] for r in conn.execute(
         "SELECT DISTINCT c.identity FROM mail_campaign c JOIN mail_delivery d ON d.campaign_id = c.id "
         "WHERE c.status = 'running' AND d.status IN ('queued', 'retry') AND d.next_at <= now()").fetchall()]
     more = False
     for identity in identities:
-        more = _send_batch(server, conn, identity, pace) or more
+        more = _send_batch(server, conn, identity, pace, deadline) or more
     _finish(conn)
     if more:
         return 0
@@ -161,7 +150,7 @@ def _stamp(conn, delivery):
         (column["sent_column"], datetime.date.today().isoformat(), column["sent_column"], delivery["row_id"]))
 
 
-def _send_batch(server, conn, identity_id, pace):
+def _send_batch(server, conn, identity_id, pace, deadline=None):
     """Up to BATCH mails from one address. True when it stopped with more already due."""
     if identity_id is None:
         _pause(conn, None, "identity")
@@ -187,6 +176,8 @@ def _send_batch(server, conn, identity_id, pace):
     session, sent = None, 0
     try:
         while sent < budget:
+            if deadline is not None and time.monotonic() > deadline:
+                return True
             delivery = _claim(conn, identity_id)
             if delivery is None:
                 return False

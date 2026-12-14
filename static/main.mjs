@@ -1,3 +1,4 @@
+import {} from "/static/framework/release.mjs"; // X-Vesta-Release on every request: before any of them
 import {} from "/static/attachment-url.mjs"; // attachmentUrl(): before anything renders a template
 import {} from "/static/dialogs.mjs"; // uiAlert / uiConfirm / uiPrompt (in-app alert(), confirm(), prompt())
 import {initNavigation, printWatermark, goTo} from "/static/framework/navigation.mjs"

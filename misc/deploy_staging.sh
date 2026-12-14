@@ -43,7 +43,7 @@ if [ -d "$APP_DIR/db/migrations" ] && [ -d "$DUMPS_DIR/released" ]; then
   # the dump has the OLD schema: migrate it (timed: a migration over 30 s on this data fails
   # the deploy), then restart so the app sees the new one
   (cd "$APP_DIR" && source venv/bin/activate && vesta migrate apply --max-seconds 30)
-  $SYSTEMCTL restart "$SERVICE"
+  $SYSTEMCTL restart "$SERVICE" "$WORKER"
 else
   bash "$APP_DIR/misc/staging_reset_db.sh"
 fi
@@ -84,8 +84,8 @@ echo ">> deployed: $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "$
 #   sudo nginx -t && sudo service nginx reload
 #
 #   # systemd unit
-#   sudo cp misc/mycelium-staging.service /etc/systemd/system/
-#   sudo systemctl daemon-reload && sudo systemctl enable mycelium-staging
+#   sudo cp misc/mycelium-staging.service misc/mycelium-staging-worker.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable mycelium-staging mycelium-staging-worker
 #
 #   # the e2e job (.gitlab-ci.yml, e2e-staging) runs Playwright on this box, as the runner
 #   sudo apt install nodejs npm

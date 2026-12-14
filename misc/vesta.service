@@ -5,18 +5,21 @@ Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-Type=simple
+# ready once the app has started (vesta: sd_notify READY=1)
+Type=notify
+NotifyAccess=main
 # [USER]: [server] SERVICE_USER (production: mycelium, who owns ROOT/shared, never the releases)
 User=[USER]
-# Production: `vesta service setup` run from /opt/mycelium/current, so [PATH] follows every
-# release `vesta deploy` switches to
+# A checkout run as is (dev box). Production runs mycelium@<port> (vesta@.service), started by
+# `vesta deploy`, and mycelium-worker (vesta-worker.service) beside it
 WorkingDirectory=[PATH]
 ExecStart=[PATH]/venv/bin/python [PATH]/server.py
-Restart=always
+Restart=on-failure
 RestartSec=3
-KillSignal=SIGKILL
-# a safety net: the app's ports are free once stopped ("-": fuser exits 1 when nothing holds one)
-ExecStopPost=-/usr/bin/fuser -k [SERV-PORT]/tcp [WS-PORT]/tcp
+# SIGTERM: requests in flight end, sockets are closed with 1012 (clients reconnect elsewhere)
+KillSignal=SIGTERM
+# uvicorn's drain (25 s), the embedded worker's job and queued mails (10 s), a mail send (10 s)
+TimeoutStopSec=60
 # uploads must stay readable by nginx (www-data)
 UMask=0022
 NoNewPrivileges=yes

@@ -5,10 +5,9 @@ import os
 import re
 import secrets
 import shutil
-import threading
 import time
 
-from vesta import HTTPError
+from vesta import HTTPError, job, every
 from vesta.http.response import Response
 from constants import PHOTON_ORIGIN, USER_STORAGE_QUOTA
 
@@ -27,7 +26,8 @@ UPLOAD_OPEN_BYTES = USER_STORAGE_QUOTA  # their declared sizes, together, per us
 # Lost on restart, or skipped by an out-of-order write: finish hashes the file then.
 _upload_hashes = {}
 # token -> {"done", "error"}: finishes placing their blob in a thread (upload_finish)
-_finalize_jobs = {}
+FINALIZE_JOB = "drive.finalize"
+INLINE_HASH_MAX = 8 * 1024 * 1024   # a finish hashes up to one chunk itself; past that, the worker does
 
 # The statuses these endpoints answer with that vesta doesn't list.
 Response.CODES.setdefault(409, "409 Conflict")
@@ -306,7 +306,6 @@ class DriveManager:
 
     def _forget_upload(self, token):
         _upload_hashes.pop(token, None)
-        _finalize_jobs.pop(token, None)
 
     def _drop_unlinked_blob(self, filepath, file_id):
         """The blob an unfinished upload had already placed (see _place_blob): no
@@ -326,17 +325,6 @@ class DriveManager:
             os.remove(self._upload_tmp_path(token))
         except FileNotFoundError:
             pass
-
-    def start_upload_sweeper(self):
-        """Hourly, in a daemon thread: drop uploads idle for UPLOAD_TTL."""
-        def run():
-            while True:
-                try:
-                    self.sweep_uploads()
-                except Exception as e:
-                    print(f"[drive] upload sweep failed: {e}")
-                time.sleep(3600)
-        threading.Thread(target=run, daemon=True, name="drive-upload-sweeper").start()
 
     def sweep_uploads(self):
         """Drop uploads idle for UPLOAD_TTL (row + temp file; finished rows too,
@@ -483,7 +471,7 @@ class DriveManager:
     def upload_cancel(self, upload_id):
         """The client gave up: free the reservation now rather than in 24 h."""
         _uid, row = self._own_upload(upload_id)
-        if row["file_id"] is None and upload_id not in _finalize_jobs:
+        if row["file_id"] is None and self._finalize_state(upload_id) not in ("queued", "running"):
             self._remove_upload(upload_id)
         return json.dumps({"status": "ok"})
 
@@ -521,24 +509,26 @@ class DriveManager:
             conn.execute("UPDATE drive_upload SET filepath = %s, updated_at = now() WHERE id = %s", (rel, token))
         return rel
 
-    def _finalize_in_background(self, token, tmp, drive_id, filename):
-        job = {"done": False, "error": None}
-        _finalize_jobs[token] = job
+    def _finalize_state(self, token):
+        """Status of the worker's job placing this upload's blob ("queued", "running", "done",
+        "failed"), or None if there is none."""
+        row = self.srv.db._do(lambda c: c.execute(
+            # the kind written out: the partial index idx_vesta_job_drive_token matches it
+            "SELECT status FROM vesta_job WHERE kind = 'drive.finalize' AND payload->>'token' = %s "
+            "ORDER BY id DESC LIMIT 1", (token,)).fetchone())
+        return row["status"] if row else None
 
-        def run():
-            try:
-                self._place_blob(token, tmp, drive_id, filename)
-            except Exception as e:
-                print(f"[drive] finishing upload {token} failed: {e}")
-                job["error"] = str(e)
-            finally:
-                job["done"] = True
-        threading.Thread(target=run, daemon=True, name="drive-upload-finish").start()
+    def finalize_job(self, payload):
+        """In the worker: hash the upload's temp file and move it to its blob path."""
+        token = payload["token"]
+        tmp = self._upload_tmp_path(token)
+        if os.path.isfile(tmp):
+            self._place_blob(token, tmp, payload["drive_id"], payload["filename"])
 
     def upload_finish(self, upload_id):
         """Turn a complete upload into a drive file: {file_id, filename}, again on a
         repeated call. A big file whose hash isn't known yet (server restarted) or
-        that must be copied across filesystems is placed by a thread, not on this
+        that must be copied across filesystems is placed by the worker, not on this
         request — the answer is then {"pending": true}: call again."""
         uid, row = self._own_upload(upload_id)
         if row["file_id"] is not None:
@@ -555,10 +545,10 @@ class DriveManager:
 
         rel = row["filepath"]
         if rel is None:
-            job = _finalize_jobs.get(upload_id)
-            if job and not job["done"]:
+            state = self._finalize_state(upload_id)
+            if state in ("queued", "running"):
                 return json.dumps({"pending": True})
-            if job and job["error"]:
+            if state == "failed":
                 self._remove_upload(upload_id)
                 raise HTTPError(self.srv.response, 410, "Upload lost, start again")
             tmp = self._upload_tmp_path(upload_id)
@@ -569,8 +559,13 @@ class DriveManager:
             same_fs = os.stat(tmp).st_dev == os.stat(self._attachments_dir()).st_dev
             if hasher and hasher[1] == size and same_fs:
                 rel = self._place_blob(upload_id, tmp, drive_id, row["filename"], hasher[0].hexdigest())
+            elif size <= INLINE_HASH_MAX and same_fs:
+                # Its chunks went to several processes (no running hash here): a small file is
+                # hashed on the spot (milliseconds), only a big one waits for the worker
+                rel = self._place_blob(upload_id, tmp, drive_id, row["filename"])
             else:
-                self._finalize_in_background(upload_id, tmp, drive_id, row["filename"])
+                self.srv.enqueue(FINALIZE_JOB, {"token": upload_id, "drive_id": drive_id, "filename": row["filename"]},
+                                 account=uid)
                 return json.dumps({"pending": True})
         elif not os.path.isfile(os.path.join(self._attachments_dir(), rel)):
             self._remove_upload(upload_id)
@@ -1032,3 +1027,14 @@ class DriveManager:
                                 path=self._path(item["parent_folder"]))
             result[ref] = info
         return json.dumps(result, default=str)
+
+
+@job(FINALIZE_JOB, retries=1)
+def _finalize_upload(server, payload):
+    server.drive.finalize_job(payload)
+
+
+@every(3600)
+def _sweep_uploads(server):
+    """Drop uploads idle for UPLOAD_TTL."""
+    server.drive.sweep_uploads()

@@ -13,23 +13,26 @@ import json
 from message_helpers import _lookupMessagePlace
 
 
-async def register(self, websocket, data):
-    self.waiting_clients[self.currentWaiting] = {"connection": websocket, "uid": data["uid"]}
-    self.currentWaiting += 1
-    answer = {"type": "register_request", "servId": self.id, "connectionId": self.currentWaiting - 1}
-    await websocket.send(json.dumps(answer))
+def _bind(self, call_id, uid, client_id):
+    """uid is in the call from this client: a drop of another of their sockets doesn't hang it up
+    (Mycelium._cleanup_user_calls)."""
+    self.callManager.update(call_id, lambda c: c.clients.__setitem__(uid, client_id) if uid in c.participants else None)
+
+
+def _int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 async def unregister(self, websocket, data):
     print("unregister received")
-    # A socket still in its handshake has no clientID (and waiting_clients is keyed by
-    # connectionId, not clientID): its pending entry is dropped by _cleanup_connection.
     if self.checkWSAuth(websocket, data.get("clientID")):
-        client = self.db.getSomething("active_client", data["clientID"])
-        self.db.deleteSomething("active_client", data["clientID"])
+        uid = self.forgetClient(int(data["clientID"]))
         self.db.deleteSomething("subscription", data["clientID"], selector="client")
-        self.pool.pop(data["clientID"])
-        await self.sendStatusUpdatesAsync(client["userid"])
+        if uid is not None:
+            await self.sendStatusUpdatesAsync(uid)
 
 
 async def typing(self, websocket, data):
@@ -83,7 +86,7 @@ async def call_start(self, websocket, data):
         if access:
             call = self.callManager.create_call(conv_id, client["userid"], call_type)
             if client["userid"] in call.participants:
-                call.sockets[client["userid"]] = websocket   # see Mycelium._cleanup_user_calls
+                _bind(self, call.id, client["userid"], websocket.vesta_client)
 
             members = self.db.getAll("accessconversation", conv_id, "conversation")
 
@@ -128,7 +131,7 @@ def _can_join_call(self, uid, call_id):
     call id and enter its WebRTC signaling mesh (private-call eavesdropping)."""
     if call_id is None:
         return False
-    call = self.callManager.active_calls.get(int(call_id))
+    call = self.callManager.get(int(call_id))
     if call:
         conv_id, vocal_id = call.conversation_id, call.vocal_channel_id
     else:
@@ -166,7 +169,7 @@ async def call_join(self, websocket, data):
 
         if result:
             call = result['call']
-            call.sockets[client["userid"]] = websocket   # see Mycelium._cleanup_user_calls
+            _bind(self, call.id, client["userid"], websocket.vesta_client)
             # Notifier tous les participants
             for participant_id in call.participants:
                 await self.sendNotificationAsync(participant_id, {
@@ -246,7 +249,7 @@ async def call_signal(self, websocket, data):
         call_id = data.get("call_id")
         target_user = data.get("target_user")
 
-        call = self.callManager.active_calls.get(call_id)
+        call = self.callManager.get(_int(call_id))
 
         # Only a participant of the call may relay signaling.
         if call and client["userid"] in call.participants:
@@ -296,21 +299,14 @@ async def call_hangup(self, websocket, data):
                 })
 
 
-async def call_join_legacy(self, websocket, data):
-    # Ancien système - conservé pour compatibilité
-    room = self.calls.get(data["room"])
-    if room:
-        self.calls["room"] = set()
-
-
 def _vocal_audience(self, chan):
     """Connected server members allowed to see this vocal channel — who gets its
     presence and voice-state broadcasts (a private channel must not leak who's
-    inside). Offline members are skipped (nothing to send them) and the rights
+    inside). Offline members (no client on any instance) are skipped and the rights
     are computed from one set of server-wide reads (channelContexts)."""
-    online = {c["userid"] for c in self.db.getAll("active_client", self.id, "server") or [] if c["id"] in self.pool}
-    members = [m["account"] for m in self.db.getAll("accessserver", chan["server"], "server") or []
-               if m["account"] in online]
+    members = [r["account"] for r in self.db._do(lambda c: c.execute(
+        "SELECT DISTINCT a.account FROM accessserver a JOIN active_client ac ON ac.userid = a.account "
+        "WHERE a.server = %s", (chan["server"],)).fetchall())]
     if not members:
         return []
     contexts = self.channelContexts(chan["server"], members)
@@ -350,10 +346,10 @@ async def vocal_join(self, websocket, data):
 
     # Presence is only broadcast for a call the sender really is in (joined
     # through /join_vocal_channel, which checks the channel rights).
-    call = self.callManager.active_calls.get(int(call_id)) if call_id else None
+    call = self.callManager.get(_int(call_id)) if call_id else None
     if not call or call.vocal_channel_id != chan["id"] or client["userid"] not in call.participants:
         return
-    call.sockets[client["userid"]] = websocket   # see Mycelium._cleanup_user_calls
+    _bind(self, call.id, client["userid"], websocket.vesta_client)
 
     for account in _vocal_audience(self, chan):
         await self.sendNotificationAsync(account, {
@@ -393,7 +389,7 @@ async def vocal_leave(self, websocket, data):
     except (TypeError, ValueError):
         return
 
-    live = self.callManager.active_calls.get(call_id)
+    live = self.callManager.get(call_id)
     if live and (client["userid"] not in live.participants or not live.vocal_channel_id):
         return  # not in that call, or a DM call (callLeave): nothing to do here
 
@@ -444,18 +440,20 @@ async def voice_state(self, websocket, data):
         return
 
     client = self.db.getSomething("active_client", data["clientID"])
-    try:
-        call = self.callManager.active_calls.get(int(data.get("call_id")))
-    except (TypeError, ValueError):
+    call_id = _int(data.get("call_id"))
+    if call_id is None:
         return
     uid = client["userid"]
-    if not call or uid not in call.participants:
-        return
-
     state = {key: bool(data.get(key)) for key in ("muted", "deafened", "video", "screen", "screen_audio")}
-    if call.voice_states.get(uid) == state:
-        return  # nothing changed: no fan-out (also blunts a client spamming it)
-    call.voice_states[uid] = state
+
+    def remember(c):
+        if uid not in c.participants or c.voice_states.get(uid) == state:
+            return None  # not in it, or nothing changed: no fan-out (also blunts a client spamming it)
+        c.voice_states[uid] = state
+        return c
+    call = self.callManager.update(call_id, remember)
+    if not call:
+        return
 
     if call.vocal_channel_id:
         chan = self.db.getSomething("vocal_channel", call.vocal_channel_id)
@@ -487,11 +485,14 @@ async def call_rebind(self, websocket, data):
         call_id = int(data.get("call_id"))
     except (TypeError, ValueError):
         return
-    call = self.callManager.active_calls.get(call_id)
-    in_call = bool(call and uid in call.participants)
-    if in_call:
-        call.sockets[uid] = websocket
-        call.missing_since.pop(uid, None)
+    def rebind(c):
+        if uid not in c.participants:
+            return None
+        c.clients[uid] = websocket.vesta_client
+        c.missing_since.pop(uid, None)
+        return c
+    call = self.callManager.update(call_id, rebind)
+    in_call = call is not None
     # Only to this tab (same envelope as sendNotificationAsync)
     await websocket.send(json.dumps({"type": "notif", "content": {
         "type": "call_rebound",
@@ -506,20 +507,19 @@ async def call_peer_stuck(self, websocket, data):
         return
     client = self.db.getSomething("active_client", data["clientID"])
     try:
-        call = self.callManager.active_calls.get(int(data.get("call_id")))
+        call = self.callManager.get(int(data.get("call_id")))
         target = int(data.get("user_id"))
     except (TypeError, ValueError):
         return
     reporter = client["userid"]
     if not call or reporter == target or reporter not in call.participants or target not in call.participants:
         return
-    await self.report_stuck_peer(call, reporter, target)
+    await self.report_stuck_peer(call.id, reporter, target)
 
 
 # Maps an incoming ``data["type"]`` to its handler. Several signaling types share
 # one handler. Unknown types fall through to the default branch in the dispatch loop.
 HANDLERS = {
-    "register": register,
     "unregister": unregister,
     "typing": typing,
     "changeActivity": change_activity,
@@ -530,7 +530,6 @@ HANDLERS = {
     "callAnswer": call_signal,
     "callIce": call_signal,
     "callHangup": call_hangup,
-    "callJoin_legacy": call_join_legacy,
     "vocalJoin": vocal_join,
     "vocalLeave": vocal_leave,
     "voiceState": voice_state,

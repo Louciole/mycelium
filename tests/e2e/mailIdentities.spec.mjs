@@ -6,7 +6,7 @@ import { acceptDialog } from './helpers/dialogHelpers.mjs';
 import { reloadAndWaitForApp } from './helpers/messagingHelpers.mjs';
 
 // Server settings › Adresses d'envoi (routes/mail.py, static/mailIdentities.mjs).
-// The server runs in DEBUG: mailboxes on *.test hosts land in mailer.CAPTURED,
+// The server runs in DEBUG: mailboxes on *.test hosts land in mailer.captured() (an outbox on disk the worker and the web processes share),
 // read back through get_debug_mails; the password "wrong" is refused there. Endpoints that
 // log in answer {job}: api() polls get_mail_job like the UI does.
 

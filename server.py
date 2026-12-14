@@ -1,7 +1,4 @@
-import fastpysgi
-from vesta import Server, HTTPError, HTTPRedirect
-import asyncio
-import concurrent.futures
+from vesta import Server, HTTPError, HTTPRedirect, job, every, Retry
 import json
 import os
 import datetime
@@ -26,11 +23,10 @@ from message_helpers import _lookupMessagePlace
 from default_profile import random_display_name, random_default_pfp
 from constants import PATH, USER_STORAGE_QUOTA, SERVER_STORAGE_QUOTA
 import mailer
-import mail_worker
+import mail_worker   # noqa: F401 (registers its worker job and periodic round)
+import periodic      # noqa: F401 (the worker's housekeeping)
 import permissions
 import ws_handlers
-
-fastpysgi.server.max_content_length = 100 * 1024 * 1024  # 100 MB
 
 
 class _FileStream:
@@ -56,21 +52,11 @@ class _FileStream:
 
 class Mycelium(ForumMixin, Server):
     features = {"websockets": True, "errors": {404: "/static/404.html"}}
-    clients = []
-    _admin_cache = None  # Cache for admin user IDs
-    _admin_cache_time = None  # Last cache update time
 
     def __init__(self, *args, **kwargs):
         super().__init__(path=PATH, configFile="/server.ini", noStart=True)
         self.callManager = CallManager(self.db)
-        # websocket -> account, kept until the socket's handler ends. Vesta's
-        # sendNotificationAsync drops a closing socket from self.pool (and its
-        # active_client row) on its own, so the pool can't say whose socket just
-        # closed by the time _cleanup_connection runs.
-        self.ws_accounts = {}
         self.drive = DriveManager(self)
-        self.drive.start_upload_sweeper()   # abandoned chunked uploads (driveManager.py)
-        self._refreshAdminCache()  # Initialize admin cache
 
         self.push_enabled = False   # FCM/APNs pushes go out (sendPushNotification); /config tells the app
         if not self.config.getboolean("server", "DEBUG"):
@@ -92,15 +78,13 @@ class Mycelium(ForumMixin, Server):
         mailer.init_key(os.path.join(PATH, self.config.get("MAILING", "IDENTITY_KEY_PATH", fallback="mailing/mail_identities.fernet")))
         sender = self.config.get("MAILING", "MAILING_ADDRESS", fallback="")
         mailer.configure(self.config.getboolean("server", "DEBUG"), sender.rsplit("@", 1)[-1] if "@" in sender else "localhost")
-        # Mail blocks' sends (routes/mail_blocks.py): queued in the DB, sent by this thread
-        mail_worker.start(self)
+        # Mail blocks' sends (routes/mail_blocks.py) are queued in the DB and sent by the worker
+        # (mail_worker.py), like the push notifications below
 
         self.start()
 
-    def onrequest(self, environ, start_response):
-        # Vesta doesn't hand the method to endpoints; mail_unsubscribe needs it (GET asks, POST does)
-        self.request_method = environ.get("REQUEST_METHOD", "GET")
-        return super().onrequest(environ, start_response)
+    def onServe(self):
+        routes.notes_sync.attach(self)   # the notes' NOTIFY channels, on the process's bus
 
     def sendPushNotification(self, uid, data):
         """
@@ -111,90 +95,97 @@ class Mycelium(ForumMixin, Server):
         # Do not send notifications in DEBUG mode
         if self.config.getboolean("server", "DEBUG") or not getattr(self, "push_enabled", False):
             return
-        self._pushInBackground(self._sendPushNow, uid, data)
+        # FCM calls are network round trips (100+ ms): the worker sends them (push_job), in
+        # order per account — a place's message push always leaves before its read push
+        self.enqueue("push", {"uid": uid, "data": data}, account=uid)
 
-    # FCM sends are network round trips (100+ ms): never on the single HTTP thread. One
-    # worker: a place's message push always leaves before its read push (sendReadPush).
-    _push_pool = None
+    def _pushMessages(self, uid, data, tokens):
+        """The FCM messages of one push to one account's devices: [(message, token)]."""
+        title = data.get("title", "Mycelium")
+        body = data.get("body", "New activity")
 
-    def _pushInBackground(self, fn, *args):
-        if Mycelium._push_pool is None:
-            Mycelium._push_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="push")
-        Mycelium._push_pool.submit(self._runPush, fn, *args)
+        # DATA-ONLY message on Android: no top-level `notification` block, so
+        # FCM delivers to MyceliumMessagingService.onMessageReceived() in ALL
+        # app states (foreground/background/killed). The native service builds
+        # the notification and attaches the inline "Reply" action — which is
+        # impossible with an OS-rendered notification payload. title/body are
+        # carried in `data` for the service to render.
+        data_payload = {k: str(v) for k, v in data.get("data", {}).items()}
+        data_payload["title"] = title
+        data_payload["body"] = body
+        # The account it's for: a phone shows only its active account's pushes
+        # (several accounts on one device, Vesta's switchAccount). One still in
+        # the tray after a switch must neither open nor answer as the new account.
+        data_payload["account"] = str(uid)
 
-    @staticmethod
-    def _runPush(fn, *args):
-        try:
-            fn(*args)
-        except Exception as e:
-            print(f"Error sending push notifications: {e}")
+        # iOS: show a visible alert. For DMs, attach the "MESSAGE_ACTION"
+        # category so the OS renders the inline reply field — that category
+        # is registered client-side via LocalNotifications.registerActionTypes
+        # and applies to remote push too. The reply text comes back through
+        # the Capacitor plugin's pushNotificationActionPerformed (inputValue).
+        aps = messaging.Aps(
+            alert=messaging.ApsAlert(title=title, body=body),
+            sound="default",
+            badge=1,
+            category="MESSAGE_ACTION" if data_payload.get("type") == "message" else None,
+        )
+        return [(messaging.Message(data=data_payload, android=messaging.AndroidConfig(priority="high"),
+                                   apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=aps)), token=t), t)
+                for t in tokens]
 
-    def _sendMulticast(self, message, tokens):
-        """Send, and forget the tokens FCM says are gone (app uninstalled, token rotated)."""
-        response = messaging.send_each_for_multicast(message)
-        if response.failure_count > 0:
-            print(f"Failed to send {response.failure_count} push notifications")
-            for idx, resp in enumerate(response.responses):
+    def _readPushMessages(self, uid, read, tokens):
+        data = {"type": "read", "convId": str(read["conv_id"]), "account": str(uid)}
+        if read.get("server_id") is not None:
+            data["serverId"] = str(read["server_id"])
+        return [(messaging.Message(
+            data=data,
+            android=messaging.AndroidConfig(priority="high"),
+            apns=messaging.APNSConfig(
+                headers={"apns-priority": "5", "apns-push-type": "background"},
+                payload=messaging.APNSPayload(aps=messaging.Aps(content_available=True))),
+            token=t), t) for t in tokens]
+
+    def sendPushBatch(self, payloads):
+        """In the worker: one round of pushes (no two for the same account, see vesta/jobs.py),
+        sent with send_each in groups of 500 messages; tokens FCM says are gone are forgotten."""
+        uids = list({p["uid"] for p in payloads})
+        rows = self.db._do(lambda c: c.execute(
+            "SELECT account, token FROM device_token WHERE account = ANY(%s)", (uids,)).fetchall())
+        tokens = {}
+        for r in rows:
+            tokens.setdefault(r["account"], []).append(r["token"])
+        out = []   # (message, token, index of its payload)
+        for i, p in enumerate(payloads):
+            mine = tokens.get(p["uid"])
+            if not mine:
+                continue
+            if p.get("read"):
+                messages = self._readPushMessages(p["uid"], p["read"], mine)
+            else:
+                print(f"[push] uid={p['uid']} type={p['data'].get('data', {}).get('type')} tokens={len(mine)}")
+                messages = self._pushMessages(p["uid"], p["data"], mine)
+            out += [(m, token, i) for m, token in messages]
+        # A group that fails (FCM unreachable…) is retried alone: the groups already sent aren't again
+        failed, error = set(), None
+        for start in range(0, len(out), 500):
+            group = out[start:start + 500]
+            try:
+                response = messaging.send_each([m for m, _, _ in group])
+            except Exception as e:
+                failed |= {i for _, _, i in group}
+                error = e
+                continue
+            if response.failure_count:
+                print(f"Failed to send {response.failure_count} push notifications")
+            for (_, token, _), resp in zip(group, response.responses):
                 if not resp.success and (isinstance(resp.exception, messaging.UnregisteredError)
                                          or getattr(resp.exception, "code", None) == 'messaging/registration-token-not-registered'):
-                    self.db.deleteSomething("device_token", tokens[idx], "token")
-        return response
-
-    def _sendPushNow(self, uid, data):
-        # Get user's tokens
-        tokens_records = self.db.getFilters("device_token", ["account", "=", uid])
-        if not tokens_records:
-            return
-
-        tokens = [t["token"] for t in tokens_records]
-
-        try:
-            title = data.get("title", "Mycelium")
-            body = data.get("body", "New activity")
-
-            # DATA-ONLY message on Android: no top-level `notification` block, so
-            # FCM delivers to MyceliumMessagingService.onMessageReceived() in ALL
-            # app states (foreground/background/killed). The native service builds
-            # the notification and attaches the inline "Reply" action — which is
-            # impossible with an OS-rendered notification payload. title/body are
-            # carried in `data` for the service to render.
-            data_payload = {k: str(v) for k, v in data.get("data", {}).items()}
-            data_payload["title"] = title
-            data_payload["body"] = body
-            # The account it's for: a phone shows only its active account's pushes
-            # (several accounts on one device, Vesta's switchAccount). One still in
-            # the tray after a switch must neither open nor answer as the new account.
-            data_payload["account"] = str(uid)
-
-            # iOS: show a visible alert. For DMs, attach the "MESSAGE_ACTION"
-            # category so the OS renders the inline reply field — that category
-            # is registered client-side via LocalNotifications.registerActionTypes
-            # and applies to remote push too. The reply text comes back through
-            # the Capacitor plugin's pushNotificationActionPerformed (inputValue).
-            aps = messaging.Aps(
-                alert=messaging.ApsAlert(title=title, body=body),
-                sound="default",
-                badge=1,
-                category="MESSAGE_ACTION" if data_payload.get("type") == "message" else None,
-            )
-
-            # Diagnostic: confirms the deployed server is the data-only version.
-            print(f"[push] uid={uid} type={data_payload.get('type')} "
-                  f"tokens={len(tokens)} mode=data-only")
-
-            # Construct MulticastMessage
-            message = messaging.MulticastMessage(
-                data=data_payload,
-                android=messaging.AndroidConfig(priority="high"),
-                apns=messaging.APNSConfig(
-                    payload=messaging.APNSPayload(aps=aps),
-                ),
-                tokens=tokens,
-            )
-
-            self._sendMulticast(message, tokens)
-        except Exception as e:
-            print(f"Error sending push notifications: {e}")
+                    try:
+                        self.db.deleteSomething("device_token", token, "token")
+                    except Exception as e:   # pruned next time: never a reason to send again
+                        print("[push] forgetting a token failed:", repr(e))
+        if failed:
+            raise Retry(failed, error)
 
     def sendReadPush(self, uid, conv_id, server_id=None):
         """A place was read on one of uid's devices: data-only push so every phone of
@@ -203,23 +194,7 @@ class Mycelium(ForumMixin, Server):
         as APNs requires for content-available only), read by capacitor-bridge.mjs."""
         if self.config.getboolean("server", "DEBUG") or not getattr(self, "push_enabled", False):
             return
-        self._pushInBackground(self._sendReadPushNow, uid, conv_id, server_id)
-
-    def _sendReadPushNow(self, uid, conv_id, server_id):
-        tokens = [t["token"] for t in self.db.getFilters("device_token", ["account", "=", uid]) or []]
-        if not tokens:
-            return
-        data = {"type": "read", "convId": str(conv_id), "account": str(uid)}
-        if server_id is not None:
-            data["serverId"] = str(server_id)
-        self._sendMulticast(messaging.MulticastMessage(
-            data=data,
-            android=messaging.AndroidConfig(priority="high"),
-            apns=messaging.APNSConfig(
-                headers={"apns-priority": "5", "apns-push-type": "background"},
-                payload=messaging.APNSPayload(aps=messaging.Aps(content_available=True))),
-            tokens=tokens,
-        ), tokens)
+        self.enqueue("push", {"uid": uid, "read": {"conv_id": conv_id, "server_id": server_id}}, account=uid)
 
     @Server.expose
     def index(self):
@@ -255,7 +230,9 @@ class Mycelium(ForumMixin, Server):
         return (f"const WEBSOCKETS = {json.dumps(ws_url)};\n"
                 f"const CONTENT_ORIGIN = {json.dumps(self.content_origin())};\n"
                 f"const PUSH = {json.dumps(push)};\n"
-                "export {WEBSOCKETS, CONTENT_ORIGIN, PUSH}")
+                # RELEASE: the code this page runs (framework/release.mjs pins its requests to it)
+                f"const RELEASE = {json.dumps(self.release)};\n"
+                "export {WEBSOCKETS, CONTENT_ORIGIN, PUSH, RELEASE}")
 
     # What the service worker precaches: the app's CODE (static/sw.js reads it as PRECACHE). Fonts, images
     # and sounds are cached as they are used (the 25 MB emoji font has no place in an install); uploads
@@ -310,6 +287,7 @@ class Mycelium(ForumMixin, Server):
         manifest = self.sw_manifest()
         version = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()[:16]
         content = (f"const VERSION = {json.dumps(version)};\n"
+                   f"const RELEASE = {json.dumps(self.release)};\n"
                    f"const PRECACHE = {json.dumps(manifest)};\n"
                    + self.file(PATH + "/static/sw.js", responseFile=False))
         self.response.type = "application/javascript"
@@ -367,62 +345,62 @@ class Mycelium(ForumMixin, Server):
         return conv_id
 
     def clean(self):
-        for client, ws in self.pool.items():
-            self.db.deleteSomething("active_client",client)
-            self.db.deleteSomething("subscription",client,selector="client")
+        """Shutdown: the subscriptions of this instance's clients (vesta deletes their rows after)."""
+        self.db._do(lambda c: c.execute(
+            "DELETE FROM subscription WHERE client IN (SELECT id FROM active_client WHERE server = %s)",
+            (self.instance,)))
+
+    def onClientsGone(self, client_ids):
+        """Clients whose instance is gone (crash, shutdown): their presence subscriptions too."""
+        self.db._do(lambda c: c.execute("DELETE FROM subscription WHERE client = ANY(%s)", (client_ids,)))
 
     # --------------------------------WEBSOCKETS--------------------------------
 
     async def handle_message(self, websocket):
-        try:
-            await self._handle_messages(websocket)
-        finally:
-            await self._cleanup_connection(websocket)
+        """The messages of an authenticated socket (vesta: websocket.vesta_client / vesta_uid)."""
+        async for message in websocket:
+            try:
+                data = json.loads(message)
+            except (json.JSONDecodeError, TypeError):
+                print("WS ignoring malformed message:", message)
+                continue
+            if data.get("type") != "note_presence":   # sent while a caret moves
+                print("WS message received :", message)
+            handler = ws_handlers.HANDLERS.get(data.get("type"))
+            if handler:
+                await handler(self, websocket, data)
+            else:
+                print("unknown message received", message)
 
-    async def _cleanup_connection(self, websocket):
-        if websocket in self.clients:
-            self.clients.remove(websocket)
+    async def onWSClose(self, websocket, uid):
+        """A socket closed (vesta already forgot it: no pool entry, no active_client row)."""
         await routes.notes_sync.on_socket_closed(self, websocket)   # out of its notes' rooms
+        self.db.deleteSomething("subscription", websocket.vesta_client, selector="client")
+        # 1000 / 1001: the tab or browser was closed. Anything else (1006: no
+        # close frame at all, 1012: this instance restarts) is a network drop, a laptop
+        # going to sleep, an app sent to the background… the client reconnects on its own.
+        clean = getattr(websocket, "close_code", None) in (1000, 1001)
+        await self._cleanup_user_calls(uid, websocket.vesta_client, clean)
+        await self.sendStatusUpdatesAsync(uid)
 
-        for connection_id in [cid for cid, entry in list(self.waiting_clients.items())
-                              if entry["connection"] == websocket]:
-            self.waiting_clients.pop(connection_id, None)
-
-        uid = self.ws_accounts.pop(websocket, None)
-        for client_id in [cid for cid, ws in list(self.pool.items()) if ws == websocket]:
-            client = self.db.getSomething("active_client", client_id)
-            self.pool.pop(client_id, None)
-            self.db.deleteSomething("active_client", client_id)
-            self.db.deleteSomething("subscription", client_id, selector="client")
-            uid = uid or (client and client["userid"])
-        # Also when a notification already purged this socket from the pool
-        # (it was closing): the user would otherwise stay in their call forever
-        if uid:
-            # 1000 / 1001: the tab or browser was closed. Anything else (1006: no
-            # close frame at all) is a network drop, a laptop going to sleep, an
-            # app sent to the background… the client reconnects on its own.
-            clean = getattr(websocket, "close_code", None) in (1000, 1001)
-            await self._cleanup_user_calls(uid, websocket, clean)
-            await self.sendStatusUpdatesAsync(uid)
-
-    async def _cleanup_user_calls(self, user_id, websocket=None, clean=True):
+    async def _cleanup_user_calls(self, user_id, client_id=None, clean=True):
         """A WS dropped without an explicit hang-up — remove the user from any
         active call so the session is properly ended instead of lingering as a
         zombie (active=true forever). Mirrors the notifications of call_leave.
-        Only the calls this socket was in: closing another tab of the user's
+        Only the calls this client was in: closing another tab of the user's
         must not hang up the call running in the first one.
         After an unclean drop the user gets CALL_GRACE_S to come back on a new
-        socket (callRebind) before the liveness sweep takes them out."""
+        socket (callRebind) before the liveness sweep (the worker) takes them out."""
         for call_id in self.callManager.get_active_call_ids_for_user(user_id):
-            call = self.callManager.active_calls.get(call_id)
-            bound = call.sockets.get(user_id) if call else None
-            if websocket is not None and bound is not None and bound is not websocket:
+            call = self.callManager.get(call_id)
+            bound = call.clients.get(user_id) if call else None
+            if call is None or (client_id is not None and bound is not None and bound != client_id):
                 continue
             if clean:
                 await self._remove_from_call(call_id, user_id)
             else:
                 print(f"[calls] {user_id} dropped from call {call_id}: {self.CALL_GRACE_S} s to come back")
-                call.missing_since.setdefault(user_id, time.monotonic())
+                self.callManager.update(call_id, lambda c, now=self.dbNow(): c.missing_since.setdefault(user_id, now))
 
     async def _remove_from_call(self, call_id, user_id, kicked=False):
         """Take user_id out of a call and tell everyone concerned, like a hang-up.
@@ -475,60 +453,58 @@ class Mycelium(ForumMixin, Server):
 
     # ----------------------------- CALL LIVENESS ------------------------------
     # A participant can stay in a call without anybody on the other end: a socket
-    # that died without its cleanup, a call reloaded from the DB after a restart
-    # (CallSession.from_row) with people who never came back, or a client whose
+    # that died without its cleanup, an instance that crashed, or a client whose
     # media can't reach anyone. Nobody must stay "Connecting…" for good.
 
     CALL_GRACE_S = 30   # time to reconnect (WS) / to get media flowing (WebRTC)
 
     def _participant_alive(self, call, user_id):
-        """The participant still has the socket they're in the call from (or,
-        when unknown, any socket at all)."""
-        bound = call.sockets.get(user_id)
+        """The participant still has the client they're in the call from (or, when
+        unknown, any client at all), on any instance."""
+        bound = call.clients.get(user_id)
         if bound is not None:
-            return bound in self.ws_accounts
-        return user_id in self.ws_accounts.values()
+            return bool(self.db.getSomething("active_client", bound))
+        return bool(self.db.getFilters("active_client", ["userid", "=", user_id]))
 
-    def _ensure_call_sweeper(self):
-        """Start the liveness sweep in the WS event loop, once."""
-        if getattr(self, "_call_sweeper", None) is None:
-            self._call_sweeper = asyncio.get_running_loop().create_task(self._sweep_calls())
+    def dbNow(self):
+        """Epoch seconds by the database's clock: the one clock every process and host shares
+        (call liveness times are stored, see callManager)."""
+        return float(self.db._do(lambda c: c.execute("SELECT extract(epoch FROM clock_timestamp()) AS t").fetchone())["t"])
 
-    async def _sweep_calls(self):
-        try:
-            self.callManager.load_active_calls()
-        except Exception as e:
-            print(f"[calls] loading the active calls failed: {e}")
-        while True:
-            await asyncio.sleep(10)
-            try:
-                await self._sweep_calls_once()
-            except Exception as e:
-                print(f"[calls] liveness sweep failed: {e}")
-
-    async def _sweep_calls_once(self):
-        """Remove participants who have had no live socket for CALL_GRACE_S."""
-        now = time.monotonic()
-        for call_id, call in list(self.callManager.active_calls.items()):
+    async def sweep_calls_once(self):
+        """Remove participants who have had no live client for CALL_GRACE_S (the worker, @every).
+        Times are the database's epoch seconds (dbNow): they live in the database, read by other
+        processes and hosts and after a reboot, where a process's monotonic clock means nothing."""
+        now = self.dbNow()
+        for call in self.callManager.all_active():
             if not call.participants:   # a leftover row nobody is in
-                self.callManager.end_call(call_id)
+                self.callManager.end_call(call.id)
                 continue
             for user_id in list(call.participants):
                 if self._participant_alive(call, user_id):
-                    call.missing_since.pop(user_id, None)
-                elif now - call.missing_since.setdefault(user_id, now) >= self.CALL_GRACE_S:
-                    print(f"[calls] removing {user_id} from call {call_id}: no live socket")
-                    await self._remove_from_call(call_id, user_id)
+                    if user_id in call.missing_since:
+                        self.callManager.update(call.id, lambda c, u=user_id: c.missing_since.pop(u, None))
+                    continue
+                since = self.callManager.update(call.id, lambda c, u=user_id: c.missing_since.setdefault(u, now))
+                if since is not None and now - since >= self.CALL_GRACE_S:
+                    print(f"[calls] removing {user_id} from call {call.id}: no live client")
+                    await self._remove_from_call(call.id, user_id)
 
-    async def report_stuck_peer(self, call, reporter, target):
+    async def report_stuck_peer(self, call_id, reporter, target):
         """reporter has been stuck "Connecting…" to target for CALL_GRACE_S (no
         media). Someone is kicked once EVERY other participant reports them and
         they're either gone or stuck themselves (they report someone): a cut-off
         client. One participant alone can't kick a healthy one — its media flows,
         so it reports nobody. Two people who can't reach each other report each
         other: the one who joined last goes (usually the one with the bad link)."""
-        now = time.monotonic()
-        call.stuck_reports.setdefault(target, {})[reporter] = now
+        now = self.dbNow()
+
+        def report(c):
+            c.stuck_reports.setdefault(target, {})[reporter] = now
+            return c
+        call = self.callManager.update(call_id, report)
+        if call is None:
+            return
         fresh = {t: {r for r, at in reports.items() if now - at < 2 * self.CALL_GRACE_S}
                  for t, reports in call.stuck_reports.items()}
         reporting = {r for reporters in fresh.values() for r in reporters}
@@ -544,32 +520,6 @@ class Mycelium(ForumMixin, Server):
         print(f"[calls] kicking {candidates[-1]} from call {call.id}: unreachable by everyone "
               f"(participants {call.participants}, cut off: {candidates})")
         await self._remove_from_call(call.id, candidates[-1], kicked=True)
-
-    async def _handle_messages(self, websocket):
-        self._ensure_call_sweeper()
-        self.clients.append(websocket)
-        self.calls = {}
-
-        try:
-            async for message in websocket:
-                try:
-                    data = json.loads(message)
-                except (json.JSONDecodeError, TypeError):
-                    print("WS ignoring malformed message:", message)
-                    continue
-                if data.get("type") != "note_presence":   # sent while a caret moves
-                    print("WS message received :", message)
-                handler = ws_handlers.HANDLERS.get(data.get("type"))
-                if handler:
-                    await handler(self, websocket, data)
-                else:
-                    print("unknown message received", message)
-        except (websockets.exceptions.ConnectionClosedOK,
-                websockets.exceptions.ConnectionClosedError) as e:
-            # Client dropped without a proper close handshake (network loss,
-            # app backgrounded/killed, tab closed). This is expected — the
-            # `finally` in handle_message() runs _cleanup_connection().
-            print(f"WS connection closed: {e.__class__.__name__}")
 
     # -----------------------------------API-------------------------------------
 
@@ -613,36 +563,12 @@ class Mycelium(ForumMixin, Server):
         return self.drive.upload(user_id, drive_id, file, parent_folder)
 
     def isAdmin(self, uid):
-        # Use cached admin list for performance (instead of DB query every time)
-        if self._admin_cache is None or self._shouldRefreshAdminCache():
-            self._refreshAdminCache()
-
-        return uid in self._admin_cache
-
-    def _refreshAdminCache(self):
-        """Refresh the admin cache from database"""
-        import datetime
-
-        # Get all users with admin rights in op servers
-        with self.db.pool.connection() as conn:
-            users_op_servs = conn.execute(
-                "SELECT DISTINCT accessServer.account FROM op_servs, accessServer WHERE op_servs.server = accessServer.server",
-                ()
-            ).fetchall()
-
-        admin_ids = set()
-
-        for user_op_serv in users_op_servs:
-            uid = user_op_serv["account"]
-            # Check if user has mycelium_admin right
-            if self._hasAdminRight(uid):
-                admin_ids.add(uid)
-
-        self._admin_cache = admin_ids
-        self._admin_cache_time = datetime.datetime.now()
+        """Platform admin: a mycelium-admin right in an op server. Read each time: a per-process
+        cache would outlive a change made on another instance."""
+        return self._hasAdminRight(uid)
 
     def _hasAdminRight(self, uid):
-        """Check if user has mycelium_admin right (helper for cache refresh)"""
+        """Check if user has mycelium_admin right"""
         with self.db.pool.connection() as conn:
             users_op_servs = conn.execute(
                 "SELECT * FROM op_servs, accessServer WHERE op_servs.server = accessServer.server AND accessServer.account = %s",
@@ -652,28 +578,10 @@ class Mycelium(ForumMixin, Server):
         for user_op_serv in users_op_servs:
             server_id = user_op_serv["server"]
             # "mycelium-admin" is the key the role editor writes (static/access.mjs);
-            # the legacy underscore spelling is still honoured for existing roles.
-            if (self.checkAccessRights(uid, server_id, "mycelium-admin")
-                    or self.checkAccessRights(uid, server_id, "mycelium_admin")):
+            if self.checkAccessRights(uid, server_id, "mycelium-admin"):
                 return True
 
         return False
-
-    def _shouldRefreshAdminCache(self):
-        """Check if admin cache should be refreshed (every 5 minutes)"""
-        import datetime
-
-        if self._admin_cache_time is None:
-            return True
-
-        # Refresh cache every 5 minutes
-        age = datetime.datetime.now() - self._admin_cache_time
-        return age.total_seconds() > 300  # 5 minutes
-
-    def invalidateAdminCache(self):
-        """Invalidate admin cache (call this when admin rights change)"""
-        self._admin_cache = None
-        self._admin_cache_time = None
 
     # --------------------------------STORAGE QUOTA--------------------------------
 
@@ -836,14 +744,6 @@ class Mycelium(ForumMixin, Server):
 
 
     def onWSAuth(self,uid):
-        # authWS just put uid's socket in the pool: remember whose it is (checked
-        # against the active_client row: another account may be authenticating
-        # at the same time on another HTTP thread)
-        for client_id, ws in list(self.pool.items()):
-            if ws not in self.ws_accounts:
-                row = self.db.getSomething("active_client", client_id)
-                if row and row["userid"] == uid:
-                    self.ws_accounts[ws] = uid
         self.sendStatusUpdates(uid)
 
 
@@ -1056,30 +956,9 @@ class Mycelium(ForumMixin, Server):
         return info
 
     def forceDisconnectUser(self, uid, notif):
-        """Tell the user's live clients why, then drop them from the WS pool so they
-        stop receiving notifications and fail checkWSAuth. The sockets are left to
-        close on their own (they live on the WS thread's event loop); re-auth is
-        refused by the suspension gate.
-        Doesn't wait: the HTTP thread serves everyone, a slow client must not stall it."""
-        loop = getattr(self, "ws_loop", None)
-        if loop is None:
-            self._dropUserClients(uid)
-        else:
-            asyncio.run_coroutine_threadsafe(self._notifyThenDropUserClients(uid, notif), loop)
-
-    async def _notifyThenDropUserClients(self, uid, notif):
-        # On the WS loop. Send first: it only reaches the clients still in the pool
-        try:
-            await asyncio.wait_for(self.sendNotificationAsync(uid, notif), timeout=2)
-        except Exception as e:
-            print(f"[moderation] could not notify {uid} before disconnecting them: {e!r}")
-        self._dropUserClients(uid)
-
-    def _dropUserClients(self, uid):
-        for client in self.db.getAll("active_client", uid, "userid") or []:
-            self.pool.pop(client["id"], None)
-            self.db.deleteSomething("active_client", client["id"])
-            self.db.deleteSomething("subscription", client["id"], selector="client")
+        """Tell the user's live clients why, then close them, on every instance (vesta's
+        disconnectAccount, through the bus). Re-auth is refused by the suspension gate."""
+        self.disconnectAccount(uid, notif)
 
     def notifyOwnDevices(self, uid, notif, client_id):
         """Echo a notif about uid's own action (message sent, edit, reaction, vote…) to
@@ -1093,19 +972,9 @@ class Mycelium(ForumMixin, Server):
         if client_id is None:
             return None
         client_id = str(client_id)
-        origin = None
-        if client_id.isascii() and client_id.isdigit() and len(client_id) < 19:
-            client = self.db.getSomething("active_client", int(client_id))
-            if client and client["userid"] == uid:
-                origin = self.pool.get(client["id"])
-        loop = getattr(self, "ws_loop", None)
-        if loop is None:
-            return None
-        # vesta's sendNotification without the socket it can leave out
-        text = json.dumps({"type": "notif", "content": notif}, default=str)
-        future = asyncio.run_coroutine_threadsafe(self._sendNotificationText(uid, text, origin), loop)
-        future.add_done_callback(self._logNotificationError)
-        return future
+        # Only uid's sockets get it: another account's client id excludes nothing
+        origin = int(client_id) if client_id.isascii() and client_id.isdigit() and len(client_id) < 19 else None
+        self.sendNotification(uid, notif, exclude=origin)
 
     def deleteMessageWithCleanup(self, message):
         """Delete a message row, removing its now-orphaned attachment files and
@@ -1438,6 +1307,20 @@ import routes.notes_sync     # noqa: E402,F401
 import routes.mail           # noqa: E402,F401
 import routes.mail_blocks    # noqa: E402,F401
 ws_handlers.HANDLERS.update(routes.notes_sync.WS_HANDLERS)
+
+
+
+# ── the worker's work (python server.py --worker, vesta/jobs.py) ──
+
+@job("push", batch=500, retries=2)
+def push_job(server, payloads):#push notifications
+    server.sendPushBatch(payloads)
+
+
+@every(10)
+async def sweep_calls(server):
+    await server.sweep_calls_once()
+
 
 server = Mycelium(path=PATH, configFile="/server.ini")
 

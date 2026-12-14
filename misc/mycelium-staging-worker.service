@@ -1,0 +1,21 @@
+[Unit]
+Description=Mycelium staging worker (jobs: push, mails, uploads; periodic tasks)
+After=network.target postgresql.service
+
+[Service]
+# ready once the app has started (vesta: sd_notify READY=1)
+Type=notify
+NotifyAccess=main
+# The deploy (rsync --delete, the DB reset's cleanup) runs as the CI runner: the files the
+# app creates (uploads_tmp, static/attachments, mailing/*.fernet) must be its own.
+User=gitlab-runner
+Group=gitlab-runner
+Restart=always
+WorkingDirectory=/opt/mycelium-staging
+ExecStart=/opt/mycelium-staging/venv/bin/python /opt/mycelium-staging/server.py --worker
+# SIGTERM: the jobs in hand finish (or go back to the queue)
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -12,9 +12,9 @@ read it in passing — managers are trusted with the server's identity anyway (t
 could send as that address from that relay without Mycelium); the code stops typos
 and addresses nobody on the server can read.
 
-Logging in and DNS lookups block for seconds: they run in a thread (_start) that
-touches no database, and the client polls get_mail_job, which applies the result
-(DB writes) back on the HTTP loop. Endpoints that need the network answer {"job": id}.
+Logging in and DNS lookups block for seconds: they run off the loop (_start, touching no
+database), the result is applied (DB writes) back on the loop, and the client polls
+get_mail_job. Endpoints that need the network answer {"job": id}.
 
 Rows never leave the server with their secret or code columns (_public).
 Errors the UI explains are 400s whose body ends with a code: invalid, exists, max,
@@ -23,9 +23,12 @@ blocked, connect, tls, auth, send, code, expired, tries, wait, limit, busy.
 import datetime
 import hashlib
 import json
+import asyncio
+import os
 import secrets
-import threading
 import time
+
+from psycopg.types.json import Jsonb
 
 from vesta import Server, HTTPError
 
@@ -77,80 +80,142 @@ def _row_json(self, row_id):
 # Background jobs: network work off the HTTP loop
 # ---------------------------------------------------------------------------
 
-_JOBS = {}
-_JOBS_LOCK = threading.Lock()
 MAX_JOBS = 32
 MAX_JOBS_PER_USER = 3
-JOB_TTL = 600
+JOB_KIND = "mail.network"
 
 
 def _start(self, uid, work, apply):
-    """Run work() in a thread (network only, no DB). The client polls get_mail_job,
-    which runs apply(result) on the HTTP loop and returns what it returns."""
-    now = time.monotonic()
-    with _JOBS_LOCK:
-        for jid in [j for j, job in _JOBS.items() if now - job["created"] > JOB_TTL]:
-            del _JOBS[jid]
-        running = [job for job in _JOBS.values() if not job["done"]]
-        too_many = len(running) >= MAX_JOBS or sum(job["uid"] == uid for job in running) >= MAX_JOBS_PER_USER
-        if not too_many:
-            jid = secrets.token_urlsafe(12)
-            job = {"uid": uid, "done": False, "result": None, "error": None, "apply": apply, "created": now}
-            _JOBS[jid] = job
-    if too_many:
+    """Run work() (network only, no DB) off the loop, then apply(result) (DB writes) on it, in a
+    task of this process. Its state is a vesta_job row (status running → done / failed, never
+    claimed by the worker): the client polls get_mail_job, which any process can answer."""
+    _fail_orphans(self)
+    counts = self.db._do(lambda c: c.execute(
+        "SELECT count(*) AS total, count(*) FILTER (WHERE account = %s) AS mine FROM vesta_job "
+        "WHERE kind = %s AND status = 'running'", (uid, JOB_KIND)).fetchone())
+    if counts["total"] >= MAX_JOBS or counts["mine"] >= MAX_JOBS_PER_USER:
         raise HTTPError(self.response, 400, "busy")
+    jid = self.db._do(lambda c: c.execute(
+        "INSERT INTO vesta_job (kind, account, status, locked_by, locked_at) VALUES (%s, %s, 'running', %s, now()) "
+        "RETURNING id", (JOB_KIND, uid, _owner(self))).fetchone()["id"])
 
-    def run():
+    def finish(status, result=None, error=None):
+        self.db._do(lambda c: c.execute(
+            "UPDATE vesta_job SET status = %s, result = %s, last_error = %s, updated_at = now() WHERE id = %s",
+            (status, Jsonb(result) if result is not None else None, error, jid)))
+
+    async def run():
         try:
-            job["result"] = work()
+            result = await asyncio.to_thread(work)   # SMTP login, DNS: seconds, GIL released
         except mailer.MailError as e:
-            job["error"] = e.code
-        except Exception as e:  # never let a thread die silently: the client would poll forever
+            return finish("failed", error=e.code)
+        except Exception as e:  # never leave it running: the client would poll until the sweep
             print(f"mail job failed: {e!r}")
-            job["error"] = "connect"
-        finally:
-            job["done"] = True
+            return finish("failed", error="connect")
+        try:
+            finish("done", result=apply(result))
+        except HTTPError:
+            finish("failed", error=str(self.response.content))
+        except Exception as e:
+            print(f"mail job apply failed: {e!r}")
+            finish("failed", error="connect")
 
-    threading.Thread(target=run, daemon=True).start()
-    return json.dumps({"job": jid})
+    task = asyncio.get_running_loop().create_task(run())
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    return json.dumps({"job": str(jid)})
+
+
+_TASKS = set()   # the loop keeps only weak references to tasks
+
+
+def _owner(self):
+    """locked_by of this process's mail jobs: its vesta_instance id and pid (a restarted instance
+    gets the same id, not the same pid)."""
+    return f"{self.instance}:{os.getpid()}"
+
+
+def _fail_orphans(self):
+    """Running mail jobs whose process is gone (a deploy, a crash: the task died with it) end
+    now, as a connection failure, instead of polling "pending" until the jobs' sweep."""
+    self.db._do(lambda c: c.execute(
+        "UPDATE vesta_job j SET status = 'failed', last_error = 'connect', updated_at = now() "
+        "WHERE kind = %s AND status = 'running' AND NOT EXISTS (SELECT 1 FROM vesta_instance i "
+        "WHERE i.id || ':' || i.pid = j.locked_by)", (JOB_KIND,)))
 
 
 @Server.expose
 def get_mail_job(self, job):
     """{"pending": true} until the job ends, then its result (or its 400 error code)."""
     uid = self.getUser()
-    with _JOBS_LOCK:
-        found = _JOBS.get(str(job))
-        if not found or found["uid"] != uid:
-            found = None
-        elif found["done"]:
-            del _JOBS[str(job)]
-    if found is None:
+    try:
+        jid = int(job)
+    except (TypeError, ValueError):
         raise HTTPError(self.response, 404, "not found")
-    if not found["done"]:
+    row = self.db._do(lambda c: c.execute(
+        "SELECT status, result, last_error FROM vesta_job WHERE id = %s AND kind = %s AND account = %s",
+        (jid, JOB_KIND, uid)).fetchone())
+    if row is None:
+        raise HTTPError(self.response, 404, "not found")
+    if row["status"] == "running":
+        _fail_orphans(self)
+        row = self.db._do(lambda c: c.execute(
+            "SELECT status, result, last_error FROM vesta_job WHERE id = %s", (jid,)).fetchone())
+    if row["status"] in ("running", "queued"):
         return json.dumps({"pending": True})
-    if found["error"]:
-        raise HTTPError(self.response, 400, found["error"])
-    return found["apply"](found["result"])
+    self.db._do(lambda c: c.execute("DELETE FROM vesta_job WHERE id = %s", (jid,)))
+    if row["status"] != "done":
+        raise HTTPError(self.response, 400, row["last_error"] or "connect")
+    return row["result"]
 
 
 # ---------------------------------------------------------------------------
 # Verification codes
 # ---------------------------------------------------------------------------
 
-# (server, address) -> monotonic times of the codes sent, last 24 h. In memory: a delete
-# then re-add starts a new row, not a new allowance.
-_CODES_SENT = {}
+class _MemoryCodes:
+    """The codes sent, (server, address) -> times, in this process (the unit tests)."""
+    def __init__(self):
+        self.sent = {}
+
+    def ages(self, server_id, address):
+        now = time.monotonic()
+        key = (server_id, address.lower())
+        self.sent[key] = [t for t in self.sent.get(key, []) if now - t < 86400]
+        return [now - t for t in self.sent[key]]
+
+    def add(self, server_id, address):
+        self.sent.setdefault((server_id, address.lower()), []).append(time.monotonic())
 
 
-def _code_wait(server_id, address, spacing=True):
+class _DBCodes:
+    """The codes sent, in mail_code_sent: every process counts them (a request may land on any).
+    Keyed by server and address, not by row: a delete then re-add is not a new allowance."""
+    def __init__(self, db):
+        self.db = db
+
+    def ages(self, server_id, address):
+        rows = self.db._do(lambda c: c.execute(
+            "SELECT extract(epoch FROM now() - sent_at) AS age FROM mail_code_sent WHERE server_id = %s "
+            "AND address = %s AND sent_at > now() - interval '1 day' ORDER BY sent_at", (server_id, address.lower())).fetchall())
+        return [float(r["age"]) for r in rows]
+
+    def add(self, server_id, address):
+        def run(c):
+            c.execute("DELETE FROM mail_code_sent WHERE sent_at < now() - interval '1 day'")
+            c.execute("INSERT INTO mail_code_sent (server_id, address) VALUES (%s, %s)", (server_id, address.lower()))
+        self.db._do(run)
+
+
+_CODES_SENT = _MemoryCodes()
+
+
+def _code_wait(server_id, address, spacing=True, codes=None):
     """None if a code may be sent now, else the error code. spacing=False skips the
     minute between two codes (a manager who just logged in elsewhere): the daily cap,
     which bounds the guesses, always applies."""
-    now = time.monotonic()
-    sent = [t for t in _CODES_SENT.get((server_id, address.lower()), []) if now - t < 86400]
-    _CODES_SENT[(server_id, address.lower())] = sent
-    if spacing and sent and now - sent[-1] < RESEND_AFTER:
+    sent = (codes or _CODES_SENT).ages(server_id, address)   # oldest first
+    if spacing and sent and sent[-1] < RESEND_AFTER:
         return "wait"
     if len(sent) >= CODES_PER_DAY:
         return "limit"
@@ -158,7 +223,7 @@ def _code_wait(server_id, address, spacing=True):
 
 
 def _check_code_wait(self, server_id, address, spacing=True):
-    error = _code_wait(server_id, address, spacing)
+    error = _code_wait(server_id, address, spacing, _DBCodes(self.db))
     if error:
         raise HTTPError(self.response, 400, error)
 
@@ -183,9 +248,9 @@ def _mail_code(fields, password):
     return code
 
 
-def _code_fields(server_id, address, code):
+def _code_fields(server_id, address, code, codes=None):
     """Columns of a code just sent (and counted against the daily allowance)."""
-    _CODES_SENT.setdefault((server_id, address.lower()), []).append(time.monotonic())
+    (codes or _CODES_SENT).add(server_id, address)
     return {"code_hash": _code_hash(server_id, address, code),
             "code_expires": datetime.datetime.now() + CODE_TTL, "code_tries": 0}
 
@@ -283,7 +348,7 @@ def add_mail_identity(self, server_id, address, password, display_name="", smtp_
     def apply(code):
         # Back on the HTTP loop: the table may have changed while the code was being sent
         existing = existing_row()
-        row = fields | {"smtp_secret": mailer.seal(password)} | _code_fields(server_id, address, code)
+        row = fields | {"smtp_secret": mailer.seal(password)} | _code_fields(server_id, address, code, _DBCodes(self.db))
         if existing:
             for key, value in row.items():
                 self.db.edit("mail_identity", existing["id"], key, value)
@@ -336,7 +401,7 @@ def resend_mail_identity_code(self, identity_id):
         current = self.db.getSomething("mail_identity", row["id"])
         if not current or current["verified_at"] is not None:
             raise HTTPError(self.response, 400, "invalid")
-        for key, value in _code_fields(row["server"], row["address"], code).items():
+        for key, value in _code_fields(row["server"], row["address"], code, _DBCodes(self.db)).items():
             self.db.edit("mail_identity", row["id"], key, value)
         return _row_json(self, row["id"])
 
@@ -397,7 +462,7 @@ def edit_mail_identity(self, identity_id, display_name=None, password=None, smtp
             raise HTTPError(self.response, 404, "not found")
         update = fields | {"smtp_secret": mailer.seal(secret["value"])}
         if reverify:
-            update |= {"verified_at": None} | _code_fields(row["server"], row["address"], code)
+            update |= {"verified_at": None} | _code_fields(row["server"], row["address"], code, _DBCodes(self.db))
         for key, value in update.items():
             self.db.edit("mail_identity", row["id"], key, value)
         return _row_json(self, row["id"])
@@ -430,6 +495,6 @@ def get_debug_mails(self, address):
     own = (self.uniauth.getUser(uid) or {}).get("email", "").lower() == address
     if not (own or sent_to or any(self.checkAccessRights(uid, r["server"], "manage-mail") for r in rows)):
         raise HTTPError(self.response, 403, "forbidden")
-    messages = mailer.CAPTURED.get(address, [])
+    messages = mailer.captured(address)
     return json.dumps([{"from": m["From"], "to": m["To"], "subject": m["Subject"],
                         "body": m.get_content(), "headers": dict(m.items())} for m in messages])

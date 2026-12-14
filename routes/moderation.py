@@ -72,7 +72,7 @@ def _eject_from_vocal(self, server_id, account_id):
     """Hang a removed member up from the server's vocal calls. Same notifications
     as Mycelium._cleanup_user_calls (vocal branch), sent from the HTTP thread."""
     for call_id in self.callManager.get_active_call_ids_for_user(account_id):
-        call = self.callManager.active_calls.get(call_id)
+        call = self.callManager.get(call_id)
         if not call or not call.vocal_channel_id:
             continue
         chan = self.db.getSomething("vocal_channel", call.vocal_channel_id)

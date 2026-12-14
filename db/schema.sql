@@ -500,7 +500,14 @@ create table if not exists call_session (
     ended_at TIMESTAMP,
     call_type varchar(10) NOT NULL DEFAULT 'audio',
     mode varchar(10) NOT NULL DEFAULT 'p2p',
-    active boolean NOT NULL DEFAULT true
+    active boolean NOT NULL DEFAULT true,
+    -- {account: client id} each participant is in the call from (active_client.id)
+    clients jsonb NOT NULL DEFAULT '{}',
+    -- {account: {muted, deafened, video, screen, screen_audio}}
+    voice_states jsonb NOT NULL DEFAULT '{}',
+    -- liveness (callManager.py): {account: epoch s} / {target: {reporter: epoch s}}
+    missing_since jsonb NOT NULL DEFAULT '{}',
+    stuck_reports jsonb NOT NULL DEFAULT '{}'
 );
 
 create index if not exists idx_call_session_conversation on call_session(conversation_id);
@@ -630,6 +637,8 @@ ALTER TABLE call_session ADD COLUMN IF NOT EXISTS vocal_channel_id integer;
 create index if not exists idx_call_session_vocal_channel on call_session(vocal_channel_id) where vocal_channel_id is not null;
 -- At most one active call per vocal channel (guards the simultaneous-first-join race)
 create unique index if not exists idx_call_session_active_vocal on call_session(vocal_channel_id) where active and vocal_channel_id is not null;
+-- one active call per conversation too (callManager.create_call: ON CONFLICT)
+create unique index if not exists idx_call_session_active_conversation on call_session(conversation_id) where active and conversation_id is not null;
 
 CREATE OR REPLACE FUNCTION bump_conversation_activity() RETURNS trigger AS $$
 BEGIN
@@ -799,6 +808,17 @@ create table if not exists mail_identity (
     UNIQUE (server, address)
 );
 
+-- Verification codes sent to a sending address (routes/mail.py): a minute between two, a daily
+-- cap. Keyed by server and address, not by mail_identity row: a delete then re-add is not a new
+-- allowance. In the DB: every server process counts them.
+create table if not exists mail_code_sent (
+    server_id integer NOT NULL,
+    address text NOT NULL,
+    sent_at timestamptz NOT NULL DEFAULT now()
+);
+create index if not exists idx_mail_code_sent on mail_code_sent (server_id, address, sent_at);
+
+
 -- A notes mail block (routes/mail_blocks.py): who it goes to and what it says. The
 -- recipients are a list of addresses or a database of the note:
 --   {"mode": "list", "list": ["a@b.fr", ...]}
@@ -861,4 +881,50 @@ create table if not exists mail_unsubscribe (
     address varchar(254) NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (server, address)
+);
+
+-- Vesta: jobs for the worker process (vesta/jobs.py)
+create table if not exists vesta_job (
+    id bigserial NOT NULL PRIMARY KEY,
+    kind text NOT NULL,
+    payload jsonb,
+    account integer,
+    run_at timestamptz NOT NULL DEFAULT now(),
+    status text NOT NULL DEFAULT 'queued',
+    attempts integer NOT NULL DEFAULT 0,
+    locked_by text,
+    locked_at timestamptz,
+    result jsonb,
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+create index if not exists idx_vesta_job_queued on vesta_job (id) where status = 'queued';
+-- per account order (vesta/jobs.py _claim) and unique enqueues
+create index if not exists idx_vesta_job_pending on vesta_job (kind, account, id) where status in ('queued', 'running');
+-- lookups by kind and status (routes/mail.py: a user's running checks)
+create index if not exists idx_vesta_job_kind on vesta_job (kind, status);
+-- driveManager._finalize_state: an upload's finalize job, by its token
+create index if not exists idx_vesta_job_drive_token on vesta_job ((payload->>'token')) where kind = 'drive.finalize';
+
+-- Vesta: bus messages too large for a NOTIFY payload (vesta/bus.py)
+create unlogged table if not exists vesta_bus_spill (
+    id bigserial NOT NULL PRIMARY KEY,
+    payload text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Vesta: live processes (web instances by HTTP port, workers), for the cleanup of a dead one's clients
+create unlogged table if not exists vesta_instance (
+    id text NOT NULL PRIMARY KEY,
+    role text NOT NULL,
+    release text,
+    pid integer,
+    last_seen timestamptz NOT NULL DEFAULT now()
+);
+
+-- Vesta: deployment state (key 'release': the current release, set by vesta deploy)
+create table if not exists vesta_meta (
+    key text NOT NULL PRIMARY KEY,
+    value text
 );

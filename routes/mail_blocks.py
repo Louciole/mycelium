@@ -297,7 +297,7 @@ def send_note_mail(self, channel, block_uuid, version, mails, test=False):
                     "INSERT INTO mail_delivery (campaign_id, address, row_id, subject, body, status) VALUES (%s, %s, %s, %s, %s, %s)",
                     [(campaign["id"], m["to"], m["row_id"], m["subject"], m["body"] + footer(m["to"])[1],
                       "skipped" if m["to"].lower() in stopped else "queued") for m in mails])
-    mail_worker.wake()
+    mail_worker.wake(self)
     return json.dumps(_campaign_summary(self, campaign), default=str)
 
 
@@ -336,7 +336,7 @@ def set_mail_campaign(self, campaign_id, action):
     if not changed:
         raise HTTPError(self.response, 400, "invalid")
     if after == "running":
-        mail_worker.wake()
+        mail_worker.wake(self)
     return json.dumps(_campaign_summary(self, self.db.getSomething("mail_campaign", campaign["id"])), default=str)
 
 
@@ -359,7 +359,7 @@ def mail_unsubscribe(self, t="", **ignored):
     server_id, address = found
     server = self.db.getSomething("server", server_id)
     name = server["name"] if server else "ce serveur"
-    if getattr(self, "request_method", "GET") != "POST":
+    if self.request is None or self.request.method != "POST":
         return _unsubscribe_page(f"Mails de {name}", f"Ne plus envoyer à {address} les mails de {name} ?",
                                  action=f"mail_unsubscribe?t={t}")
     if server:

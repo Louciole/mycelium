@@ -239,7 +239,8 @@ def test_mx_parser():
 
 
 def test_capture_outbox():
-    mailer.configure(debug=True)
+    import tempfile
+    mailer.configure(debug=True, capture_dir=tempfile.mkdtemp())
     try:
         try:
             mailer.connect("smtp.mon-asso.test", 587, "u", "wrong")
@@ -249,11 +250,11 @@ def test_capture_outbox():
             raise AssertionError("wrong password accepted")
         session = mailer.connect("smtp.mon-asso.test", 587, "u", "right")
         mailer.send(session, mailer.build_message("bureau@mon-asso.test", "Le bureau", "Ami <ami@mon-asso.test>", "Sujet", "Corps"))
-        got = mailer.CAPTURED["ami@mon-asso.test"][-1]
+        got = mailer.captured("ami@mon-asso.test")[-1]
         assert got["From"] == "Le bureau <bureau@mon-asso.test>" and got.get_content().strip() == "Corps"
         for i in range(mailer.CAPTURE_KEEP + 5):
             mailer.send(session, mailer.build_message("bureau@mon-asso.test", "", "ami@mon-asso.test", f"n{i}", "x"))
-        box = mailer.CAPTURED["ami@mon-asso.test"]
+        box = mailer.captured("ami@mon-asso.test")
         assert len(box) == mailer.CAPTURE_KEEP and box[-1]["Subject"] == f"n{mailer.CAPTURE_KEEP + 4}"
     finally:
         mailer.configure(debug=False)

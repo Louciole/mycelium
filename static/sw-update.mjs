@@ -38,6 +38,11 @@ export function initUpdates() {
     })
 }
 
+// The server runs another release than this page (its websocket's hello said so): ask for the new worker now
+export function checkForUpdate() {
+    registration?.update().catch(() => {})
+}
+
 function watch(worker) {
     worker?.addEventListener('statechange', () => {
         // installed with a controller in place: a new version, waiting (without one: the first install)

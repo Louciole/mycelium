@@ -34,11 +34,9 @@ import hashlib
 import json
 import re
 import secrets
-import threading
 import time
 import weakref
 
-import psycopg
 from vesta import Server, HTTPError
 from vesta.http.response import Response
 
@@ -654,47 +652,20 @@ def _spawn(self, coro):
     return task
 
 
-def _start_listener(self):
-    """Once per process: LISTEN on its own connection, hand notifications to the WS loop."""
-    if getattr(self, "_note_listener", None):
-        return
-    self._note_listener = threading.Thread(target=_listen, args=(self,), daemon=True, name="note-listener")
-    self._note_listener.start()
+def attach(self):
+    """At startup (Mycelium.onServe): the notes' channels on the process's bus connection
+    (vesta/bus.py), which runs on the WS loop like the rooms. A reconnected bus closes every
+    socket (1012): the tabs join their notes again and read their sheets again."""
+    self._note_loop = asyncio.get_running_loop()
+    self.bus.listen("note_ops", lambda payload: _on_ops_stored(self, int(payload.split(":")[0])))
+    self.bus.listen("note_sheet", lambda payload: _spawn(self, _relay_sheet(self, json.loads(payload))))
+    self.bus.listen("note_presence", lambda payload: _on_presence_batch(self, json.loads(payload)))
 
 
-def _listen(self):
-    """The listener thread: it only hands notifications over to the WS loop, which owns the
-    rooms (they change there while this thread runs)."""
-    pool = self.db.pool
-
-    def hand_over(fn, *args):
-        self._note_loop.call_soon_threadsafe(lambda: _spawn(self, fn(self, *args)))
-
-    reconnected = False
-    while True:
-        try:
-            with psycopg.connect(pool.conninfo, **{**pool.kwargs, "autocommit": True}) as conn:
-                conn.execute("LISTEN note_ops")
-                conn.execute("LISTEN note_presence")
-                conn.execute("LISTEN note_sheet")
-                # Anything stored while this connection was down
-                hand_over(_on_ops_stored, None)
-                if reconnected:   # sheet changes are not replayed: every room reads its sheets again
-                    hand_over(_relay_sheet, {"channel": None, "block": None, "change": {"kind": "reload"}})
-                reconnected = True
-                for notify in conn.notifies():
-                    if notify.channel == "note_ops":
-                        hand_over(_on_ops_stored, int(notify.payload.split(":")[0]))
-                    elif notify.channel == "note_sheet":
-                        hand_over(_relay_sheet, json.loads(notify.payload))
-                    else:
-                        batch = json.loads(notify.payload)
-                        if batch.get("from") != _PROCESS:   # this process's own: relayed already
-                            for payload in batch.get("items", []):
-                                hand_over(_relay_presence, payload)
-        except Exception as e:   # the database restarted…: listen again
-            print("[notes] listener error, reconnecting:", e)
-            time.sleep(2)
+def _on_presence_batch(self, batch):
+    if batch.get("from") != _PROCESS:   # this process's own: relayed already
+        for payload in batch.get("items", []):
+            _spawn(self, _relay_presence(self, payload))
 
 
 async def _on_ops_stored(self, channel):
@@ -726,8 +697,7 @@ async def _send(websocket, message):
 
 
 async def _deliver(self, channel):
-    """Push the operations each socket of the room hasn't received yet, in order. The
-    database is read in a worker thread: the WS loop carries chat and calls too."""
+    """Push the operations each socket of the room hasn't received yet, in order."""
     lock = self._note_locks.setdefault(channel, asyncio.Lock())
     async with lock:
         self.__dict__.setdefault("_note_waiting", set()).discard(channel)
@@ -738,7 +708,7 @@ async def _deliver(self, channel):
             await _check_rights(self, channel, room)
             while room:
                 low = min(entry["sent"] for entry in room.values())
-                ops = await asyncio.to_thread(_fetch_ops, self, channel, low, 1000)
+                ops = _fetch_ops(self, channel, low, 1000)
                 if not ops:
                     break
                 for websocket, entry in list(room.items()):
@@ -764,7 +734,7 @@ async def _check_rights(self, channel, room):
     now = time.monotonic()
     for websocket, entry in list(room.items()):
         if now - entry["checked"] > RIGHTS_TTL:
-            if not await asyncio.to_thread(self.checkChannelAccess, entry["uid"], channel, "note", "view"):
+            if not self.checkChannelAccess(entry["uid"], channel, "note", "view"):
                 room.pop(websocket, None)
                 await _send(websocket, {"type": "note_error", "channel": channel, "error": "forbidden"})
                 continue
@@ -822,7 +792,7 @@ async def _flush_presence(self):
     queue, self._note_presence_queue = self._note_presence_queue, {}
     self._note_presence_flush = None
     try:
-        await asyncio.to_thread(_pg_notify_presence, list(queue.values()), self.db.pool)
+        _pg_notify_presence(list(queue.values()), self.db.pool)
     except Exception as e:   # carets are ephemeral: the next move (or heartbeat) sends them again
         print("[notes] presence notify failed:", repr(e))
 
@@ -852,15 +822,13 @@ async def ws_note_join(self, websocket, data):
     channel = data.get("channel")
     if uid is None or not _is_int(channel, 1, 2 ** 31):
         return
-    if not await asyncio.to_thread(self.checkChannelAccess, uid, channel, "note", "view"):
+    if not self.checkChannelAccess(uid, channel, "note", "view"):
         await _send(websocket, {"type": "note_error", "channel": channel, "error": "forbidden"})
         return
-    self._note_loop = asyncio.get_running_loop()
-    _start_listener(self)
     after = data.get("after") if _is_int(data.get("after"), 0, 2 ** 62) else 0
     # Far behind: only the last operations come over the WS; the client sees the gap and
     # fetches the rest from note_sync (HTTP), instead of the whole log through this loop
-    after = max(after, await asyncio.to_thread(_head_seq, self, channel) - MAX_WS_CATCHUP)
+    after = max(after, _head_seq(self, channel) - MAX_WS_CATCHUP)
     _rooms(self).setdefault(channel, {})[websocket] = {
         "uid": uid, "client": data["clientID"], "sent": after, "checked": time.monotonic()}
     # The sheets' changes saved before this point never reach it: they are read again from here

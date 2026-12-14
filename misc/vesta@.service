@@ -1,0 +1,30 @@
+[Unit]
+Description=[NAME] web instance on port %i
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+# Started and stopped by `vesta deploy` (never enabled): ROOT/ports/%i links to the release
+# this port runs; its websocket port is %i + 1000.
+[Service]
+# ready once the app has started (vesta: sd_notify READY=1): `systemctl start` waits for it
+Type=notify
+NotifyAccess=main
+# [USER]: [server] SERVICE_USER of server.ini, else whoever runs `vesta service setup`
+User=[USER]
+WorkingDirectory=[ROOT]/ports/%i
+ExecStart=[ROOT]/ports/%i/venv/bin/python [ROOT]/ports/%i/server.py --port %i
+# an instance of an old release leaves by itself once idle (exit 0): not restarted
+Restart=on-failure
+RestartSec=3
+# SIGTERM: requests in flight end, sockets are closed with 1012 (clients reconnect elsewhere)
+KillSignal=SIGTERM
+TimeoutStartSec=90
+# uvicorn's drain (25 s), the embedded worker's job and queued mails (10 s), a mail send (10 s)
+TimeoutStopSec=60
+# uploads must stay readable by nginx (www-data)
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes

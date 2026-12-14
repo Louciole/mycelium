@@ -7,10 +7,13 @@ Stdlib, plus `cryptography` for the secrets :
 - connect: an authenticated SMTP session to a public host only (SSRF guard: every
   resolved address must be global, the socket is pinned to the checked address so a
   second DNS answer can't swap it, submission ports only, TLS always verified).
-- In DEBUG, hosts under the reserved .test TLD go to an in-memory outbox (CAPTURED)
-  so the e2e tests can read what was sent; the password "wrong" is refused there.
+- In DEBUG, hosts under the reserved .test TLD go to an outbox on disk (captured(),
+  shared by the web processes and the worker that sends) so the e2e tests can read what
+  was sent; the password "wrong" is refused there.
 """
 import base64
+import email
+import email.policy
 import hashlib
 import hmac
 import ipaddress
@@ -21,6 +24,8 @@ import smtplib
 import socket
 import ssl
 import struct
+import tempfile
+import time
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
@@ -255,19 +260,56 @@ def mx_hosts(domain, timeout=3):
 # SMTP sessions
 # ---------------------------------------------------------------------------
 
-CAPTURED = {}        # DEBUG .test hosts: address -> [EmailMessage], the last CAPTURE_KEEP
-CAPTURE_KEEP = 20
+CAPTURE_KEEP = 20   # DEBUG .test hosts: the last CAPTURE_KEEP messages of each address
 _debug = False
 _ehlo_name = "localhost"
+_capture_dir = os.path.join(tempfile.gettempdir(), "mycelium-debug-mails")
 
 
-def configure(debug=False, ehlo_name="localhost"):
-    global _debug, _ehlo_name
+def configure(debug=False, ehlo_name="localhost", capture_dir=None):
+    global _debug, _ehlo_name, _capture_dir
     _debug, _ehlo_name = bool(debug), ehlo_name or "localhost"
+    if capture_dir:
+        _capture_dir = capture_dir
+
+
+def _capture_box(address):
+    return os.path.join(_capture_dir, hashlib.sha256(address.lower().encode()).hexdigest()[:32])
+
+
+def _capture(address, message):
+    box = _capture_box(address)
+    os.makedirs(box, exist_ok=True)
+    name = f"{time.time_ns():020d}-{secrets.token_hex(4)}.eml"
+    with open(os.path.join(box, name + ".tmp"), "wb") as f:
+        f.write(message.as_bytes(policy=email.policy.SMTP))
+    os.replace(os.path.join(box, name + ".tmp"), os.path.join(box, name))
+    for old in sorted(n for n in os.listdir(box) if n.endswith(".eml"))[:-CAPTURE_KEEP]:
+        try:
+            os.remove(os.path.join(box, old))
+        except FileNotFoundError:
+            pass
+
+
+def captured(address):
+    """DEBUG: what `address` received from a .test host, oldest first ([EmailMessage])."""
+    box = _capture_box(address)
+    try:
+        names = sorted(n for n in os.listdir(box) if n.endswith(".eml"))
+    except FileNotFoundError:
+        return []
+    out = []
+    for n in names[-CAPTURE_KEEP:]:
+        try:
+            with open(os.path.join(box, n), "rb") as f:
+                out.append(email.message_from_bytes(f.read(), policy=email.policy.default))
+        except FileNotFoundError:
+            pass
+    return out
 
 
 def captured_host(host):
-    """DEBUG only: *.test hosts never leave the process (CAPTURED)."""
+    """DEBUG only: *.test hosts never leave the box (captured())."""
     return _debug and isinstance(host, str) and host.endswith(".test")
 
 
@@ -349,9 +391,7 @@ class _CaptureSession:
                 raise smtplib.SMTPRecipientsRefused({address: (550, b"5.1.1 No such mailbox")})
             if address.startswith("full"):
                 raise smtplib.SMTPRecipientsRefused({address: (452, b"4.2.2 Mailbox full")})
-            box = CAPTURED.setdefault(address, [])
-            box.append(message)
-            del box[:-CAPTURE_KEEP]
+            _capture(address, message)
         return {}
 
     def quit(self):

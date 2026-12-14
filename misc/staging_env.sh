@@ -3,6 +3,7 @@
 : "${APP_DIR:=/opt/mycelium-staging}"          # the staging app, its static/ and uploads (nginx: [PATH])
 : "${STAGING_INI:=/etc/mycelium/staging.ini}"  # the config (secrets) — off-repo
 : "${SERVICE:=mycelium-staging}"               # systemd unit (prod: vesta/mycelium)
+: "${WORKER:=mycelium-staging-worker}"         # its worker (jobs, periodic tasks)
 : "${DB:=mycelium_staging}"                    # prod: mycelium
 : "${AUTH_DB:=uniauth_staging}"                # prod: uniauth
 : "${DB_USER:=mycelium_staging}"

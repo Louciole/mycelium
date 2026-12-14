@@ -24,8 +24,8 @@ grep -Eqi '^[[:space:]]*ALLOW_REBUILD[[:space:]]*=[[:space:]]*(true|yes|on|1)[[:
   || { echo "!! no ALLOW_REBUILD = true in $STAGING_INI: staging left as it is"; exit 1; }
 
 echo ">> stopping $SERVICE"
-$SYSTEMCTL stop "$SERVICE"
+$SYSTEMCTL stop "$SERVICE" "$WORKER"
 # started again whatever happens below: a failed restore never leaves staging down
-trap 'echo ">> starting $SERVICE"; $SYSTEMCTL start "$SERVICE"' EXIT
+trap 'echo ">> starting $SERVICE"; $SYSTEMCTL start "$SERVICE" "$WORKER"' EXIT
 # as the staging role (CREATEDB, no superuser)
 vesta db restore "$SRC"

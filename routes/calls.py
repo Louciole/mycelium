@@ -29,7 +29,7 @@ def start_call(self, conversation_id, call_type="audio"):
 def join_call(self, call_id):
     uid = self.getUser()
 
-    call = self.callManager.active_calls.get(int(call_id))
+    call = self.callManager.get(int(call_id))
     if not call:
         raise HTTPError(self.response, 404, "Call not found")
 
