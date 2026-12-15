@@ -1,0 +1,4 @@
+${element.failed ? fillWith('gif-empty', [{text: _t("Impossible de charger les GIF")}])
+    : element.loaded && !element.gifs.length ? fillWith('gif-empty', [{text: element.tab === 'mine' ? _t("Tu n'as encore ajouté aucun GIF") : _t("Aucun GIF trouvé")}])
+    : `<div class="gif-cols">${gifColumns(element.gifs).map(column => `<div class="gif-col">${fillWith('gif-tile', column)}</div>`).join('')}</div>
+       ${element.more ? fillWith('gif-more', [{tab: element.tab}]) : ''}`}

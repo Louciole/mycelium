@@ -709,7 +709,7 @@ class Mycelium(ForumMixin, Server):
 
     def _isFilepathOrphaned(self, filepath, exclude_message_id=None, exclude_drive_file_id=None):
         """
-        Return True if no other message attachment or drive_file still references this filepath.
+        Return True if no other message attachment, drive_file or GIF of the library still references this filepath.
         Pass the IDs being deleted so they are excluded from the check.
         Shared by message deletion (routes/messaging) and DriveManager.delete_file.
         """
@@ -726,6 +726,13 @@ class Mycelium(ForumMixin, Server):
                     (filepath,)
                 ).fetchall()
         if drive_refs:
+            return False
+
+        # The GIF library owns its files (routes/gifs.py releases them): a message deleted here
+        # never takes a library GIF's file away, nor refunds its sender for it
+        with self.db.pool.connection() as conn:
+            gif_refs = conn.execute("SELECT id FROM gif WHERE file = %s", (filepath,)).fetchall()
+        if gif_refs:
             return False
 
         # Check message.attachments JSON column for any remaining reference
@@ -1007,6 +1014,12 @@ class Mycelium(ForumMixin, Server):
                 self._adjustUserStorage(message["sender"], -total_size)
 
         self.db.deleteSomething("message", message["id"])
+
+        # A library GIF its uploader removed goes with the last message showing it (file + charge)
+        for attach in attachments or []:
+            rel_path = attach.get("filepath", "") if isinstance(attach, dict) else ""
+            if rel_path.endswith(".gif") and "/" not in rel_path:
+                routes.gifs.release_unused_gif(self, rel_path)
 
     # noinspection PyPackageRequirements
     def checkAccessRights(self, uid, server, action):
@@ -1306,6 +1319,7 @@ import routes.roles          # noqa: E402,F401
 import routes.notes_sync     # noqa: E402,F401
 import routes.mail           # noqa: E402,F401
 import routes.mail_blocks    # noqa: E402,F401
+import routes.gifs           # noqa: E402,F401
 ws_handlers.HANDLERS.update(routes.notes_sync.WS_HANDLERS)
 
 

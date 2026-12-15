@@ -11122,3 +11122,638 @@ body.offline [data-needs-network] {
 .conv-notif .serveur img { height: 100%; object-fit: cover; }
 /* A DM/group with unread messages in the DM list (its first-column bubble's twin) */
 #sec-selector .item.unread .ellipsis { color: var(--text); font-weight: 600; }
+
+/* ── GIF board (static/gifs.mjs, templates/gif-board.html) ──
+   A panel over the composer; on a phone or a narrow window (.sheet) a bottom sheet.
+   .touch: no hover, a tile's actions behind a visible "⋯". */
+.gif-board{
+    width: 26rem;
+    max-width: calc(100vw - 2rem);
+    height: min(31rem, 70vh);
+    background: #2b2d31;
+    border: 1px solid var(--bg4);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px #00000066;
+    color: var(--text);
+    font-size: 14px;
+}
+/* Open, above the conversation's "drop to attach" layer (#upload-wrapper, 99): a file
+   dropped on the board is for Importer */
+.gif-board.visible{ z-index: 100; }
+.gif-board button{ font-family: inherit; }
+.gif-ico{
+    display: inline-block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    background: currentColor;
+    -webkit-mask: var(--ico) center / contain no-repeat;
+    mask: var(--ico) center / contain no-repeat;
+}
+.gif-board .gif-touch-only{ display: none; }
+.gif-board.touch .gif-touch-only{ display: inline-block; }
+.gif-board.touch .gif-pointer-only{ display: none; }
+
+.gif-grabber{ display: none; }
+.gif-head{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px 0 16px;
+    border-bottom: 1px solid var(--bg4);
+    flex: none;
+}
+.gif-tabs{ display: flex; gap: 20px; flex: 1; }
+.gif-tab{
+    height: 44px;
+    padding: 0 2px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--text2);
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+}
+.gif-tab:hover{ color: var(--text); }
+.gif-tab.on{ color: var(--text); border-bottom-color: var(--accent); }
+.gif-icon-btn{
+    width: 36px;
+    height: 36px;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    color: var(--text2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.gif-icon-btn:hover{ background: var(--bg); color: var(--text); }
+
+/* Subscribe's wrappers (templates/gif-*.html) take part in the layout */
+.gif-body, .gif-view, .gif-subview{
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+.gif-search-bar{
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 12px 8px;
+    flex: none;
+}
+.gif-search{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--bg4);
+    color: var(--text2);
+}
+.gif-search-field{
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+}
+.gif-board .gif-search input{
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+}
+.gif-search input::-webkit-search-cancel-button{ filter: invert(1); }
+.gif-chips{
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.gif-chips:empty{ display: none; }
+.gif-chips::-webkit-scrollbar{ display: none; }
+.gif-chip{
+    flex: none;
+    height: 28px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 14px;
+    background: var(--bg);
+    color: #d0d1d4;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.gif-chip:hover{ background: var(--text3); }
+.gif-chip.on{ background: var(--accent); color: #fff; }
+
+.gif-scroll{
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 12px 12px;
+    overscroll-behavior: contain;
+}
+.gif-cols{
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+}
+.gif-col{
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.gif-tile{
+    position: relative;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg3);
+}
+.gif-tile-send{
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
+.gif-tile-send img{
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.gif-tile:hover .gif-tile-send:not(:disabled),
+.gif-tile-send:focus-visible{
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-radius: 8px;
+}
+.gif-tile-name{
+    position: absolute;
+    inset: auto 0 0 0;
+    padding: 18px 8px 6px;
+    background: linear-gradient(transparent, #000000b3);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .12s;
+}
+.gif-tile:hover .gif-tile-name{ opacity: 1; }
+.gif-tile-action{
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 50%;
+    background: #000000b3;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+}
+.gif-tile-action .gif-ico{ width: 16px; height: 16px; }
+.gif-tile:hover .gif-tile-action,
+.gif-tile-action:focus-visible{ opacity: 1; }
+.gif-tile.hidden .gif-tile-send{ cursor: default; }
+.gif-tile.hidden img{ opacity: 0.4; }
+.gif-tile-badge{
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    max-width: calc(100% - 12px);
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--red);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+}
+.gif-empty{
+    margin: 2.5rem 1rem;
+    text-align: center;
+    color: var(--text2);
+}
+.gif-more{
+    display: block;
+    width: 100%;
+    height: 36px;
+    margin-top: 8px;
+    border: none;
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text2);
+    cursor: pointer;
+}
+.gif-more:hover{ color: var(--text); }
+
+/* Ajouter */
+.gif-seg{
+    display: flex;
+    gap: 4px;
+    margin: 12px 12px 0;
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--bg4);
+    flex: none;
+}
+.gif-seg button{
+    flex: 1;
+    height: 32px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--text2);
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+}
+.gif-seg button.on{ background: var(--text3); color: var(--text); }
+.gif-count, .gif-storage{ display: inline; }
+.gif-subview .gif-scroll{ padding-top: 12px; }
+.gif-form{
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 12px;
+}
+.gif-drop{
+    position: relative;
+    flex: none;
+    height: 136px;
+    border: 2px dashed var(--text2bis);
+    border-radius: 12px;
+    background: #26282c;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-align: center;
+    cursor: pointer;
+}
+.gif-drop:hover, .gif-drop.over{ border-color: var(--accent); }
+.gif-drop.over{ background: #5865F21a; }
+.gif-file-slot{
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.gif-file-input:focus-visible + .gif-file-slot .gif-drop{ outline: 2px solid var(--accent); outline-offset: 2px; }
+.gif-file-input{
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+.gif-drop-icon{
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: #5865F233;
+    color: var(--accent-light);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.gif-drop-icon .gif-ico{ width: 24px; height: 24px; }
+.gif-drop-title{ font-weight: 600; padding: 0 1rem; }
+.gif-drop-hint{ font-size: 12px; color: var(--text2); }
+.gif-preview{
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    flex: none;
+}
+.gif-preview img{
+    width: 120px;
+    height: 120px;
+    object-fit: cover;
+    border-radius: 10px;
+    background: var(--bg3);
+    flex: none;
+}
+.gif-preview-meta{
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+}
+.gif-preview-name{ font-weight: 600; overflow-wrap: anywhere; }
+.gif-preview-size{ font-size: 12px; color: var(--text2); }
+.gif-chip-btn{
+    display: flex;
+    align-items: center;
+    align-self: flex-start;
+    height: 32px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 16px;
+    background: var(--text3);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.gif-preview .gif-chip-btn{ align-self: flex-end; }
+.gif-field{
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.gif-field > span{
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text2);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+}
+.gif-board .gif-name input,
+.gif-tags{
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 40px;
+    margin: 0;
+    padding: 0 12px;
+    border: none;
+    border-radius: 8px;
+    background: var(--bg4);
+    color: var(--text);
+    font: inherit;
+}
+.gif-tags{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    cursor: text;
+}
+.gif-tag-list{ display: contents; }
+.gif-board .gif-tags input{
+    flex: 1;
+    width: auto;
+    min-width: 8rem;
+    height: 28px;
+    padding: 0 4px;
+    border: none;
+    outline: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+}
+.gif-token{
+    display: flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 2px 0 10px;
+    border-radius: 13px;
+    background: var(--text3);
+    font-size: 12px;
+    font-weight: 600;
+}
+.gif-token button{
+    width: 24px;
+    height: 24px;
+    border: none;
+    background: none;
+    color: var(--text2);
+    font-size: 15px;
+    cursor: pointer;
+}
+.gif-error{ margin: 0; color: #f37a7c; font-size: 13px; }
+.gif-error:empty{ display: none; }
+.gif-notice{
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    color: #c4c5c9;
+    font-size: 12px;
+    line-height: 1.45;
+}
+.gif-notice .gif-ico{ width: 16px; height: 16px; margin-top: 1px; color: var(--accent-light); }
+.gif-foot{
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    border-top: 1px solid var(--bg4);
+    flex: none;
+}
+.gif-publish-slot{ flex: none; }
+.gif-publish{
+    height: 40px;
+    padding: 0 20px;
+    border: none;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+}
+.gif-publish:hover{ background: var(--accent2); }
+.gif-publish:disabled{ background: var(--text2bis); color: #c4c5c9; cursor: default; }
+
+/* A tile's actions, over the board */
+.gif-sheet{
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px;
+    background: #00000099;
+}
+.gif-sheet-card{
+    display: flex;
+    flex-direction: column;
+    border-radius: 12px;
+    background: var(--bg);
+    overflow: hidden;
+}
+.gif-sheet-head{
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid #26282c;
+    min-width: 0;
+}
+.gif-sheet-head img{
+    width: 40px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: 6px;
+    flex: none;
+}
+.gif-sheet-head strong{
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.gif-sheet-row{
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 48px;
+    padding: 0 16px;
+    border: none;
+    background: none;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.gif-sheet-row + .gif-sheet-row{ border-top: 1px solid #26282c; }
+.gif-sheet-row:hover, .gif-sheet-row:focus-visible{ background: #ffffff0d; }
+.gif-sheet-row.danger{ color: #f37a7c; }
+.gif-sheet-cancel{
+    justify-content: center;
+    border-radius: 12px;
+    background: var(--bg);
+}
+
+.gif-toast{
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    z-index: 3;
+    max-width: calc(100% - 32px);
+    margin: 0;
+    padding: 8px 14px;
+    border-radius: 18px;
+    background: var(--bg5);
+    color: var(--text);
+    font-size: 13px;
+    box-shadow: 0 4px 12px #00000066;
+    transform: translateX(-50%);
+    pointer-events: none;
+    animation: gif-toast-in .15s ease-out;
+}
+@keyframes gif-toast-in{
+    from{ opacity: 0; transform: translate(-50%, 8px); }
+}
+
+/* Touch: actions always reachable, 44px targets */
+.gif-board.touch .gif-tile-name{ display: none; }
+.gif-board.touch .gif-tile-action{
+    top: auto;
+    bottom: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 0;
+    background: none;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 6px;
+    opacity: 1;
+}
+.gif-board.touch .gif-tile-action::before{
+    content: "";
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: #000000b3;
+}
+.gif-board.touch .gif-tile-action .gif-ico{ position: relative; }
+.gif-board.touch .gif-tile.hidden .gif-tile-badge{ bottom: auto; top: 6px; }
+.gif-board.touch .gif-tile:hover .gif-tile-send{ outline: none; }
+.gif-board.touch .gif-tab,
+.gif-board.touch .gif-icon-btn{ min-height: 44px; min-width: 44px; }
+.gif-board.touch .gif-chip{ height: 32px; padding: 0 14px; font-size: 13px; }
+.gif-board.touch .gif-seg button{ height: 36px; font-size: 14px; }
+.gif-board.touch .gif-sheet-row{ height: 52px; }
+.gif-board.touch .gif-token button{ width: 32px; height: 32px; }
+.gif-board.touch .gif-chip-btn{ height: 36px; }
+
+/* Bottom sheet: phone, or a window too narrow for the panel */
+.gif-board.sheet{
+    position: fixed;
+    inset: auto 0 0 0;
+    width: auto;
+    max-width: none;
+    height: min(78vh, 40rem);
+    height: min(78dvh, 40rem);
+    border: none;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 0 0 100vmax #00000080, 0 -8px 24px #00000066;
+    padding-bottom: env(safe-area-inset-bottom);
+    transform: translateY(100%);
+    transition: transform .22s ease, visibility 0s .22s;
+    z-index: 100;
+}
+.gif-board.sheet.visible{
+    transform: translateY(0);
+    transition: transform .22s ease;
+}
+.gif-board.sheet.grabbing{ transition: none; }
+.gif-board.sheet .gif-grabber{
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    flex: none;
+    touch-action: none;
+    cursor: grab;
+}
+.gif-board.sheet .gif-grabber span{
+    width: 40px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--text2bis);
+}
+.gif-board.sheet .gif-head{ border-bottom: none; padding: 0 8px 0 16px; }
+.gif-board.sheet .gif-search{ height: 44px; border-radius: 10px; }
+/* 16px: iOS zooms into smaller fields */
+.gif-board.sheet input{ font-size: 16px; }
+.gif-board.sheet .gif-search-bar,
+.gif-board.sheet .gif-scroll{ padding-left: 16px; padding-right: 16px; }
+.gif-board.sheet .gif-chips{ margin: 0 -16px; padding: 0 16px; }
+.gif-board.sheet .gif-seg{ margin: 8px 16px 0; border-radius: 10px; }
+.gif-board.sheet .gif-tile, .gif-board.sheet .gif-tile-send:focus-visible{ border-radius: 10px; }
+.gif-board.sheet .gif-drop{ height: 200px; border-radius: 14px; }
+.gif-board.sheet .gif-name input,
+.gif-board.sheet .gif-tags{ min-height: 44px; border-radius: 10px; }
+.gif-board.sheet .gif-foot{ flex-direction: column; align-items: stretch; padding: 12px 16px; }
+.gif-board.sheet .gif-publish{ width: 100%; height: 48px; border-radius: 10px; font-size: 15px; }
+.gif-board.sheet .gif-sheet{ padding: 8px 8px calc(12px + env(safe-area-inset-bottom)); }
+@media (prefers-reduced-motion: reduce){
+    .gif-board.sheet, .gif-board.sheet.visible{ transition: none; }
+}

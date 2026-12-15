@@ -1,0 +1,20 @@
+${element.file ? `
+<div class="gif-preview" data-gif-preview>
+    <img src="${element.file.dataUrl}" alt="">
+    <div class="gif-preview-meta">
+        <span class="gif-preview-name" data-gif-preview-name>${escapeHTML(element.file.name)}</span>
+        <span class="gif-preview-size">${formatFileSize(element.file.size)}</span>
+    </div>
+    <label class="gif-chip-btn" for="gif-file-input">${_t("Changer de fichier")}</label>
+</div>` : `
+<label class="gif-drop${element.fileOver ? ' over' : ''}" data-gif-drop for="gif-file-input">
+    <span class="gif-drop-icon"><span class="gif-ico" style="--ico: url(/static/icons/material/addImage.svg)" aria-hidden="true"></span></span>
+    <span class="gif-drop-title gif-pointer-only">${_t("Glisse un GIF ici, ou choisis un fichier")}</span>
+    <span class="gif-drop-title gif-touch-only">${_t("Choisir un GIF")}</span>
+    <span class="gif-drop-hint">${_t("GIF uniquement · 8 Mo max")}</span>
+</label>`}
+<label class="gif-field gif-name">
+    <span>${_t("Nom")}</span>
+    <input type="text" data-gif-field="name" maxlength="80" autocomplete="off" value="${escapeHTML(element.name)}"
+           oninput="global.gifBoard.name = this.value">
+</label>

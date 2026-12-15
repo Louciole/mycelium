@@ -7,6 +7,8 @@
 //                `command`; send_message posts it, then runs the command and
 //                posts the result as a system notice (the server rolls, so
 //                nobody can forge a result).
+//   • "block"  — no message at all: inserts an interactive block (/todo, /sheet)
+//                the same way the "Insert a block" picker does (conv-blocks.mjs).
 
 const SHRUG = '¯\\_(ツ)_/¯'
 const TABLEFLIP = '(╯°□°)╯︵ ┻━┻'
@@ -48,6 +50,9 @@ const COMMANDS = [
         presets: ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100', '2d6'],
         defaultPreset: 'd20',
     },
+    // Same blocks as the "Insert a block" picker's empty ones (their type and template)
+    {name: 'todo',  kind: 'block', blockType: 'checklist',   template: 'empty', icon: 'check', description: () => _t("Tasks the whole conversation can tick")},
+    {name: 'sheet', kind: 'block', blockType: 'spreadsheet', template: 'empty', icon: 'grid',  description: () => _t("Empty spreadsheet with formulas")},
 ]
 
 // "/d 2d6" → {cmd, rest: " 2d6"} ; null when the text isn't a known command
@@ -57,19 +62,23 @@ function matchCommand(text) {
     const cmd = COMMANDS.find(c => c.name === m[1].toLowerCase())
     if (!cmd) return null
     const rest = m[2]
+    // A block command takes no argument: "/todo buy milk" stays a plain message
+    if (cmd.kind === 'block' && rest.trim() !== '') return null
     if (rest === '' || /^\s/.test(rest) || (cmd.attachedArg && /^\d/.test(rest))) return {cmd, rest}
     return null
 }
 
 /**
  * What sending `text` should do: null for a plain message, {text} once a text
- * command is expanded, {command} for a server command, {error} if it's invalid.
+ * command is expanded, {command} for a server command, {block} for a block
+ * command, {error} if it's invalid.
  */
 export function resolveSlashCommand(text) {
     const match = matchCommand(text)
     if (!match) return null
     const {cmd, rest} = match
     if (cmd.kind === 'text') return {text: cmd.expand(rest.trim())}
+    if (cmd.kind === 'block') return {block: {type: cmd.blockType, template: cmd.template}}
     const parsed = cmd.parse(rest)
     return parsed.error ? {error: parsed.error} : {command: {name: cmd.command, ...parsed}}
 }
@@ -170,6 +179,12 @@ function showArgMenu(textarea, cmd, arg) {
 }
 
 function pickCommand(textarea, name) {
+    // A block command is done once picked: its block is inserted, nothing to type after it
+    if (COMMANDS.find(c => c.name === name)?.kind === 'block') {
+        setComposer(textarea, '/' + name)
+        window.sendCurrentMessage(textarea)
+        return
+    }
     setComposer(textarea, '/' + name + ' ')
     updateMenu(textarea)   // → argument mode for /d, closed for text commands
 }

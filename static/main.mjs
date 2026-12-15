@@ -30,6 +30,7 @@ import {} from "/static/constants.mjs"; // Expose and parseJsonArray globally
 import {} from "/static/mentions.mjs"; // Mention autocomplete system
 import {} from "/static/poll.mjs"; // Poll creation and voting
 import {} from "/static/conv-blocks.mjs"; // Conversation block insertion
+import {} from "/static/gifs.mjs"; // GIF library: the GIF board of the composer
 import {resolveSlashCommand, showSlashError, closeSlashMenu} from "/static/slash-commands.mjs"; // "/" commands in the composer
 import {} from "/static/system-messages.mjs"; // System notices (dice rolls…) in conversations
 import {} from "/static/forum.mjs"; // Forum channels: posts, tags, layouts
@@ -585,6 +586,16 @@ function sendCurrentMessage(target){
     // "/shrug" is expanded here; "/d 6" is sent as typed with a `command` the server runs
     const slash = resolveSlashCommand(body)
     if (slash?.error){ showSlashError(target); return }
+    if (slash?.block){
+        // "/todo" and "/sheet" post a block, not a message: it answers the reply in progress
+        // (insertConvBlock); attached files stay in the composer, shown, for the next message
+        closeSlashMenu()
+        target.value = ''
+        resizeHeight(undefined, target)
+        updateSendButton(target)
+        window.insertConvBlock(slash.block.type, slash.block.template)
+        return
+    }
     if (slash?.text !== undefined) body = slash.text
     closeSlashMenu()
 

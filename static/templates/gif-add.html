@@ -1,0 +1,10 @@
+<div class="gif-seg">
+    <button type="button" class="${element.sub === 'upload' ? 'on' : ''}" data-gif-sub="upload" onclick="gifSub('upload')">${_t("Importer")}</button>
+    <button type="button" class="${element.sub === 'mine' ? 'on' : ''}" data-gif-sub="mine" onclick="gifSub('mine')">${_t("Mes GIF")}${Subscribe('global.gifBoard.mineCount', () => global.gifBoard.mineCount ? ' · ' + global.gifBoard.mineCount : '', 'gif-count')}</button>
+</div>
+${element.sub === 'upload' ? fillWith('gif-upload', [element]) : `
+<div class="gif-subview" data-gif-pane="mine">
+    <div class="gif-scroll" data-gif-grid="mine" onscroll="gifScrolled(event, 'mine')">
+        ${Subscribe('global.gifBoard.mine', () => fillWith('gif-grid', [{tab: 'mine', ...global.gifBoard.mine}]), 'gif-grid')}
+    </div>
+</div>`}

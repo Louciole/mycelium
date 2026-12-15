@@ -42,10 +42,12 @@
     </div>
 </div>
 
+${includeTemplate('gif-board')}
+
 <div id="conv-emoji-board" class="emoji-board" data-target="input">
     <div class="menu">
         <div class="inline gap">
-            <div class="cat">GIF</div>
+            <div class="cat" onclick="openGifBoard()">GIF</div>
             <div class="cat selected">Émoji</div>
         </div>
         <div class="inline">

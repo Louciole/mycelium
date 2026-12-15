@@ -1,0 +1,12 @@
+<div class="gif-view" data-gif-view="search">
+    <div class="gif-search-bar">
+        <label class="gif-search">
+            <span class="gif-ico" style="--ico: url(/static/icons/material/search.svg)" aria-hidden="true"></span>
+            ${Subscribe('global.gifBoard.query', () => fillWith('gif-search-input', [global.gifBoard]), 'gif-search-field')}
+        </label>
+        ${Subscribe('global.gifBoard.query.chips', () => fillWith('gif-tag-chip', global.gifBoard.chips.map(tag => ({tag, on: tag === global.gifBoard.query.trim().toLowerCase()}))), 'gif-chips')}
+    </div>
+    <div class="gif-scroll" data-gif-grid="search" onscroll="gifScrolled(event, 'search')">
+        ${Subscribe('global.gifBoard.search', () => fillWith('gif-grid', [{tab: 'search', ...global.gifBoard.search}]), 'gif-grid')}
+    </div>
+</div>

@@ -1,0 +1,25 @@
+<div class="gif-subview" data-gif-pane="upload">
+    <div class="gif-scroll gif-form">
+        <!-- Outside the repainted file part: the drop zone and "Changer de fichier" are its labels -->
+        <input type="file" id="gif-file-input" class="gif-file-input" data-gif-file accept="image/gif" onchange="gifFileChosen(event)">
+        ${Subscribe('global.gifBoard.file', () => fillWith('gif-file', [global.gifBoard]), 'gif-file-slot')}
+        <div class="gif-field">
+            <span id="gif-tags-label">${_t("Tags")}</span>
+            <div class="gif-tags" onclick="this.querySelector('input').focus()">
+                ${Subscribe('global.gifBoard.tags', () => fillWith('gif-tag-token', global.gifBoard.tags.map((tag, index) => ({tag, index}))), 'gif-tag-list')}
+                <input type="text" data-gif-field="tags" maxlength="24" autocomplete="off" enterkeyhint="done"
+                       aria-labelledby="gif-tags-label" placeholder="${_t('Ajoute un tag, Entrée pour valider')}"
+                       onkeydown="gifTagKey(event)" onblur="gifCommitTag(this)">
+            </div>
+        </div>
+        ${Subscribe('global.gifBoard.error', () => escapeHTML(global.gifBoard.error), 'gif-error')}
+    </div>
+    <div class="gif-foot">
+        <div class="gif-notice">
+            <span class="gif-ico" style="--ico: url(/static/icons/material/info.svg)" aria-hidden="true"></span>
+            <div>${_t("Public : tout le monde pourra le trouver et l'envoyer. Il compte dans ton stockage.")}
+                ${Subscribe('global.gifBoard.storage', () => global.gifBoard.storage ? '(' + formatFileSize(global.gifBoard.storage.used) + ' / ' + formatFileSize(global.gifBoard.storage.quota) + ')' : '', 'gif-storage')}</div>
+        </div>
+        ${Subscribe('global.gifBoard.file.publish', () => fillWith('gif-publish', [global.gifBoard]), 'gif-publish-slot')}
+    </div>
+</div>

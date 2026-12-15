@@ -1,0 +1,13 @@
+<div class="gif-sheet" data-gif-sheet onclick="if (event.target === this) gifCloseSheet()">
+    <div class="gif-sheet-card" role="dialog" aria-label="${escapeHTML(element.name)}">
+        <div class="gif-sheet-head">
+            <img src="${attachmentUrl(element.file)}" alt="">
+            <strong>${escapeHTML(element.name)}</strong>
+        </div>
+        ${element.hidden ? '' : `<button type="button" class="gif-sheet-row" onclick="gifSend(${element.id})">
+            <span class="gif-ico" style="--ico: url(/static/icons/material/send.svg)" aria-hidden="true"></span>${_t("Envoyer")}</button>`}
+        <button type="button" class="gif-sheet-row danger" data-gif-confirm onclick="${element.mine ? 'gifDelete' : 'gifReport'}(${element.id})">
+            <span class="gif-ico" style="--ico: url(/static/icons/material/${element.mine ? 'trash' : 'flag_outlined'}.svg)" aria-hidden="true"></span>${element.mine ? _t("Supprimer de la bibliothèque") : _t("Signaler ce GIF")}</button>
+    </div>
+    <button type="button" class="gif-sheet-row gif-sheet-cancel" onclick="gifCloseSheet()">${_t("Annuler")}</button>
+</div>

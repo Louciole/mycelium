@@ -1,0 +1,11 @@
+<div class="gif-tile${element.hidden ? ' hidden' : ''}" data-gif-id="${element.id}" style="aspect-ratio: ${element.width > 0 && element.height > 0 ? element.width + ' / ' + element.height : '1'}">
+    <button type="button" class="gif-tile-send" title="${escapeHTML(element.name)}" ${element.hidden ? 'disabled' : `onclick="gifSend(${element.id})"`}>
+        <img src="${attachmentUrl(element.file)}" alt="${escapeHTML(element.name)}" loading="lazy" draggable="false">
+    </button>
+    <span class="gif-tile-name" aria-hidden="true">${escapeHTML(element.name)}</span>
+    ${element.hidden ? `<span class="gif-tile-badge">${_t("Retiré par la modération")}</span>` : ''}
+    <button type="button" class="gif-tile-action" aria-label="${_t('Actions')}" onclick="gifActions(${element.id})">
+        <span class="gif-ico gif-pointer-only" style="--ico: url(/static/icons/material/${element.mine ? 'trash' : 'flag_outlined'}.svg)" aria-hidden="true"></span>
+        <span class="gif-ico gif-touch-only" style="--ico: url(/static/icons/material/more.svg)" aria-hidden="true"></span>
+    </button>
+</div>

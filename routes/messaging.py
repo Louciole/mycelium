@@ -12,13 +12,14 @@ from message_helpers import (notifyChannelMesage, notifyConvMessage, post_system
                              _lookupMessagePlace, notifyPlaceMembers, insert_message, member_channel_level)
 from routes.conv_blocks import create_conv_block
 from routes.attachments import message_folder
+from routes.gifs import post_gif_message
 
 DICE_MAX_COUNT = 20
 DICE_MIN_FACES, DICE_MAX_FACES = 2, 1000
 
 
 @Server.expose
-def send_message(self, conv, content, reply=False, attachments = [], poll=None, conv_block=None, command=None, client_id=None):
+def send_message(self, conv, content, reply=False, attachments = [], poll=None, conv_block=None, command=None, client_id=None, gif=None):
     # client_id: the sending tab's socket; the sender's other tabs get the message (notifyOwnDevices)
     uid = self.getUser()
 
@@ -44,6 +45,15 @@ def send_message(self, conv, content, reply=False, attachments = [], poll=None, 
     # Slash command the server runs itself (the client expands the pure text ones).
     # Validated now so an invalid one leaves nothing behind; run once the message is posted.
     dice = _parseDiceCommand(self, command) if command else None
+
+    # A GIF of the library (routes/gifs.py): a message showing its public file, nothing stored
+    if gif is not None:
+        message = post_gif_message(self, uid, conv["id"], gif, reply)
+        if channel_type:
+            notifyChannelMesage(self, uid, channel, message, channel_type, client_id=client_id)
+        else:
+            notifyConvMessage(self, uid, conv, message, client_id=client_id)
+        return json.dumps({"message": message}, default=str)
 
     total_attachment_size = sum(
         self._estimateBase64Size(a.get('dataUrl', ''))

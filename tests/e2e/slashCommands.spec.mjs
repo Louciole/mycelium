@@ -59,13 +59,13 @@ test.describe('Slash commands — E2E', () => {
         // ── "/" opens the list, typing filters it ───────────────────────────
         await typeInComposer(page, '/');
         await expect(slashMenu(page)).toBeVisible();
-        await expect(slashMenu(page).locator('.mention-ac-item')).toHaveCount(4);
+        await expect(slashMenu(page).locator('.mention-ac-item')).toHaveCount(6);
         // Like the @ menu: in the composer column, right above the input
         const [menuBox, inputBox] = [await slashMenu(page).boundingBox(), await page.locator('.chat-input').boundingBox()];
         expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(inputBox.y + 1);
         expect(menuBox.y + menuBox.height).toBeGreaterThan(inputBox.y - 40);
         expect(menuBox.x).toBeGreaterThanOrEqual(inputBox.x - 20);
-        await page.keyboard.type('sh');
+        await page.keyboard.type('shr');
         await expect(slashMenu(page).locator('.mention-ac-item')).toHaveCount(1);
         await expect(slashMenu(page).locator('.mention-ac-name')).toContainText('/shrug');
 

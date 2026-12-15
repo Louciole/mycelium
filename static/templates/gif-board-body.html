@@ -1,0 +1,14 @@
+<div class="gif-head">
+    <div class="gif-tabs" role="tablist">
+        <button type="button" class="gif-tab${element.tab === 'search' ? ' on' : ''}" role="tab" aria-selected="${element.tab === 'search'}"
+                data-gif-tab="search" onclick="gifTab('search')">${_t("Rechercher")}</button>
+        <button type="button" class="gif-tab${element.tab === 'add' ? ' on' : ''}" role="tab" aria-selected="${element.tab === 'add'}"
+                data-gif-tab="add" onclick="gifTab('add')">${_t("Ajouter")}</button>
+    </div>
+    <button type="button" class="gif-icon-btn gif-close" aria-label="${_t('Close')}" onclick="closeFM()">
+        <span class="gif-ico" style="--ico: url(/static/icons/material/close.svg)" aria-hidden="true"></span>
+    </button>
+</div>
+${element.tab === 'search'
+    ? fillWith('gif-search', [element])
+    : Subscribe('global.gifBoard.sub', () => fillWith('gif-add', [global.gifBoard]), 'gif-view')}

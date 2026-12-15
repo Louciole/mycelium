@@ -178,11 +178,13 @@ function insertConvBlock(blockType, template = 'empty') {
     const search = document.querySelector('#create-block .block-picker-search')
     if (search?.value) { search.value = ""; filterBlockPicker("") }
     const convId = global.state.activeConv
+    const reply = global.convs[convId]?.reply   // a block answers the message being replied to, like text
     const onload = function () {
         if (this.status !== 200) {
             uiAlert(_t("Could not insert the block"))
             return
         }
+        if (reply) window.cancelReply?.()
         const response = JSON.parse(this.responseText)
         const msg = response.message
         if (typeof msg.attachments === 'string') {
@@ -193,7 +195,8 @@ function insertConvBlock(blockType, template = 'empty') {
         addElement('global.convs[' + convId + '].messages', msg)
     }
     const spec = {type: blockType, template, ...NEW_BLOCKS[blockType](template, convId)}
-    xhr("send_message?conv=" + encodeURI(JSON.stringify({id: convId})) + "&content=" + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''),
+    xhr("send_message?conv=" + encodeURI(JSON.stringify({id: convId})) + "&content=&reply=" + encodeURIComponent(reply ?? '')
+        + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''),
         onload, "POST", true, {conv_block: spec})
 }
 window.insertConvBlock = insertConvBlock
