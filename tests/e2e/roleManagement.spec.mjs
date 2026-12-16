@@ -66,13 +66,11 @@ async function openMemberCard(page, userId) {
     // Ensure the member's user profile is loaded so the list can render.
     await page.waitForFunction((id) => Boolean(window.global?.users?.[id]), userId, { timeout: 10000 });
 
-    // Open the member list from the channel header group icon.
-    await page.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
+    // The member list is open beside the channel (the default).
     await page.locator('#member-list').waitFor({ state: 'visible', timeout: 5000 });
 
-    // Target this exact member — the id is embedded in the onclick handler
-    // (display names can be blank, so matching on text is unreliable).
-    await page.locator(`#member-list .name[onclick^="toggleProfileInfo(${userId},"]`).first().click();
+    // Target this exact member by id (display names can be blank, so matching on text is unreliable).
+    await page.locator(`#member-list .member[data-uid="${userId}"]`).first().click();
 
     await page.locator('#profileInfo').waitFor({ state: 'visible', timeout: 5000 });
     await page.waitForFunction((id) => Number(window.global?.state?.profileInfo?.id) === Number(id), userId, { timeout: 5000 });

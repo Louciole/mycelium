@@ -221,14 +221,12 @@ test.describe('Channel permissions', () => {
         await setPerm(s.owner, chan, `accountId=${b.id}`, 'view-channels', 'allow');
         await openServer(s.owner, s.serverId);
         await s.owner.locator(`#channel-conv-${chan}`).click();
-        await s.owner.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
         await expect(s.owner.locator(`#member-list .name[data-uid="${b.id}"]`)).toBeVisible();
         await expect(s.owner.locator(`#member-list .name[data-uid="${s.ownerId}"]`)).toBeVisible();
         await expect(s.owner.locator(`#member-list .name[data-uid="${c.id}"]`)).toHaveCount(0);
-        await expect(s.owner.locator('#member-list .member-list-header')).toContainText('2');
+        await expect(s.owner.locator('#member-list .member')).toHaveCount(2);
         // A public channel still lists everyone
         await s.owner.locator(`#channel-conv-${await generalChannel(s.owner)}`).click();
-        await s.owner.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
         await expect(s.owner.locator(`#member-list .name[data-uid="${c.id}"]`)).toBeVisible();
         await s.close();
     });
@@ -324,7 +322,6 @@ test.describe('Channel permissions', () => {
         // and the member list of that channel no longer lists B
         await s.owner.evaluate(() => window.closeMenu('#channels-params'));
         await s.owner.locator(`#channel-conv-${chan}`).click();
-        await s.owner.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
         await expect(s.owner.locator(`#member-list .name[data-uid="${b.id}"]`)).toHaveCount(0);
         await s.close();
     });
@@ -349,7 +346,6 @@ test.describe('Channel permissions', () => {
 
         // Member list of the open channel: C loses access → disappears from B's list
         await b.page.locator(`#channel-conv-${room}`).click();
-        await b.page.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
         await expect(b.page.locator(`#member-list .name[data-uid="${c.id}"]`)).toBeVisible();
         await setPerm(s.owner, room, `accountId=${c.id}`, 'view-channels', 'deny');
         await expect(b.page.locator(`#member-list .name[data-uid="${c.id}"]`)).toHaveCount(0);

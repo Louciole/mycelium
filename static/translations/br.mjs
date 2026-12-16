@@ -794,4 +794,7 @@ export let lang = {
     "Terminé": "Graet",
     "Fermer": "Serriñ",
     "Retour": "Distreiñ",
+    "Offline": "Ezlinenn",
+    "Afficher les membres ayant ce rôle séparément des autres membres en ligne": "Diskouez an izili gant ar roll-mañ a-ziforc'h diouzh an izili all enlinenn",
+    "Un membre apparaît sous le plus élevé de ses rôles affichés séparément.": "Un ezel a zo diskouezet dindan an uhelañ eus e rolloù diskouezet a-ziforc'h.",
 }

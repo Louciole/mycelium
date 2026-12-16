@@ -261,7 +261,8 @@ create table if not exists role (
     name varchar(24) NOT NULL,
     color varchar(7) DEFAULT '#A8A8A8',
     permissions jsonb DEFAULT '{}',
-    position integer NOT NULL DEFAULT 0  -- 0 = top of the hierarchy
+    position integer NOT NULL DEFAULT 0, -- 0 = top of the hierarchy
+    hoist boolean NOT NULL DEFAULT false  -- its online members get their own group in the member list
 );
 create index if not exists idx_role_server on role(server);
 

@@ -12,6 +12,7 @@ import {} from "/static/account-settings.mjs"; // Username, status, privacy, API
 import {} from "/static/server-settings.mjs"; // Server creation, channels, categories, community settings
 import {MDToHTML} from "/static/markdown/utils.mjs"; // DO NOT REMOVE
 import {} from "/static/access.mjs"; // DO NOT REMOVE
+import {} from "/static/member-list.mjs"; // The member list beside server channels
 import {} from "/static/avatar.mjs"; // DO NOT REMOVE
 // Before the boot below: profile-info.html (mounted once at startup) calls getFactionBadgeHtml.
 // Its own <script> tag in main.html may run after this module's first await, and the

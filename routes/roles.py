@@ -140,6 +140,12 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
         self.db.edit("role", role["id"], "color", value.lower())
         return json.dumps({"status": "ok", "color": value.lower()})
 
+    if field == "hoist":
+        if value not in ("true", "false"):
+            raise HTTPError(self.response, 400, "hoist must be true or false")
+        self.db.edit("role", role["id"], "hoist", value == "true")
+        return json.dumps({"status": "ok", "hoist": value == "true"})
+
     if field == "permissions":
         perms = _validated_permissions(self, uid, server_id, value, role["permissions"])
         self.db.edit("role", role["id"], "permissions", json.dumps(perms))

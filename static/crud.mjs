@@ -140,6 +140,10 @@ export function loadUsers(keys, force = false){
     // Kept synchronous: callers such as getConvName() read global.users[...] on
     // the very next line and rely on the value being present.
     xhr("get_users_info?users="+JSON.stringify(toLoad), onload, "GET",false)
+    // Their status changes reach this socket too (postWS subscribes the users known when it connects)
+    if (global.state.clientID && global.state.websocket?.readyState === WebSocket.OPEN) {
+        xhr("subscribe?client_id="+global.state.clientID+"&cat=user&items="+JSON.stringify(toLoad.map(Number)), undefined)
+    }
 }
 window.loadUsers = loadUsers
 

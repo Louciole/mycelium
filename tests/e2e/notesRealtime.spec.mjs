@@ -344,18 +344,16 @@ test.describe('Notes - collaboration', () => {
         await setPerm(s.owner, chan, `accountId=${c.id}`, 'edit-notes', 'allow', 'note');
         await expect(person(b.page, c.id)).toHaveCount(1, { timeout: 5000 });
 
-        // The member list, as in a text channel: everyone who sees the note, readers included
-        await s.owner.locator('.selected-info img[src$="group.svg"]').click();
+        // The member list, as in a text channel (open by default): everyone who sees the note, readers included
         const names = s.owner.locator('#member-list .name');
         await expect(names).toHaveCount(3);
         const listed = await names.evaluateAll((els) => els.map((el) => Number(el.dataset.uid)));
         expect(listed.sort()).toEqual([s.ownerId, b.id, c.id].sort());
-        await expect(s.owner.locator('#member-list h3')).toContainText('3');
         // Beside the page, which stays usable
         const [page, list] = await s.owner.evaluate(() => [document.querySelector('.note-page').getBoundingClientRect().toJSON(),
             document.querySelector('#member-list').getBoundingClientRect().toJSON()]);
         expect(page.right).toBeLessThanOrEqual(list.left + 1);
-        // Clicked again: hidden
+        // Its button hides it
         await s.owner.locator('.selected-info img[src$="group.svg"]').click();
         await expect(s.owner.locator('#member-list')).toBeHidden();
         await s.close();

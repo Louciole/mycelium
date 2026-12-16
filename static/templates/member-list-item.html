@@ -1,10 +1,9 @@
-<div class="inline" style="width: 100%">
-    <div class="pfp red" onclick="toggleProfileInfo(${element.id},event)" data-target="style" data-content="()=>{return 'background-image:url(' + attachmentUrl(global.users[element.id].pfp)+');'}" style="background-image:url(${escapeHTML(attachmentUrl(global.users[element.id].pfp))}">
-        <div class="activity-wrapper">
-            ${Subscribe("global.users["+element.id+"].status.icon",()=>{return("<div class='activity "+global.users[element.id].status.icon)+"'></div>"},"grow")}
-        </div>
+<div class="member ${isMemberOnline(element) ? '' : 'offline'}" data-uid="${element}" onclick="toggleProfileInfo(${element},event)">
+    <div class="pfp" style="background-image:url(${escapeHTML(attachmentUrl(global.users[element]?.pfp))})">
+        <div class="activity-wrapper"><div class="activity ${memberStatusIcon(element)}"></div></div>
     </div>
-    <div class="name" data-uid="${element.id}" onclick="toggleProfileInfo(${element.id},event)" ${memberColor(element.id) ? "style='--text2:" + escapeHTML(memberColor(element.id)) + "'" : ""}>
-        ${escapeHTML(global.users[element.id].display)}
+    <div class="member-text">
+        <div class="name" data-uid="${element}" ${memberColor(element) ? "style='--text2:" + escapeHTML(memberColor(element)) + "'" : ""}>${escapeHTML(global.users[element]?.display || global.users[element]?.username || '')}</div>
+        ${memberCustomStatus(element) ? `<div class="member-status">${memberCustomStatus(element).emoji ? renderEmoji(escapeHTML(memberCustomStatus(element).emoji)) + ' ' : ''}${escapeHTML(memberCustomStatus(element).text)}</div>` : ''}
     </div>
 </div>

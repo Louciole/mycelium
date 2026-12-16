@@ -26,3 +26,14 @@
         <p>${_t("Le mycélium relie tous les arbres de la forêt.")}</p>
     </div>
 </div>
+<hr>
+<div class="voice-option role-hoist-option">
+    <div>
+        <strong>${_t('Afficher les membres ayant ce rôle séparément des autres membres en ligne')}</strong>
+        <p class="voice-hint">${_t('Un membre apparaît sous le plus élevé de ses rôles affichés séparément.')}</p>
+    </div>
+    <label class="switch">
+        <input type="checkbox" id="role-hoist" ${global.state.currentRole.hoist ? 'checked' : ''} onchange="setRoleHoist(this.checked)" ${canManageRole(global.state.currentRole) ? '' : 'disabled'}>
+        <span class="slider"></span>
+    </label>
+</div>

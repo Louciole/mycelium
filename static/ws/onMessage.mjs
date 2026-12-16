@@ -193,6 +193,7 @@ export async function onMessage(event) {
                         setElement('global.user.status', message.content.content.status)
                     }
                     setElement('global.users['.concat(message.content.content.id,"].status"), message.content.content.status)
+                    window.onMemberStatus(message.content.content.id)
                     // Re-render online friends list when any friend's status changes
                     setElement('global.user.friends', global.user.friends)
                     break;
@@ -451,6 +452,9 @@ export async function onMessage(event) {
                 // Moderation (static/moderation.mjs, routes/moderation.py)
                 case "message_deleted":
                     window.removeMessageLocally?.(message.content.content.id);
+                    break;
+                case "server_member_added":
+                    window.addServerMember?.(message.content.content.server_id, message.content.content.account);
                     break;
                 case "server_member_removed":
                     window.removeServerMember?.(message.content.content.server_id, message.content.content.account);

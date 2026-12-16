@@ -1,0 +1,4 @@
+<section class="member-group ${element.offline ? 'offline' : ''}" data-group="${element.id}">
+    <h3 class="member-group-title">${escapeHTML(element.title)} — ${element.members.length}</h3>
+    ${fillWith('member-list-item', element.members)}
+</section>

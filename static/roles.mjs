@@ -283,6 +283,22 @@ function setRoleColor(color) {
 }
 window.setRoleColor = setRoleColor
 
+/** Display tab: the role's online members get their own group in the member list. */
+function setRoleHoist(hoist) {
+    const role = global.state.currentRole
+    if (role.isEveryone || !canManageRole(role)) return
+    api(`edit_server_role?server_id=${sid()}&field=hoist&value=${hoist}&targetId=${role.id}`, resp => {
+        setElement(`global.state.currentServer.roles[${role.id}].hoist`, resp.hoist)
+        global.state.currentRole.hoist = resp.hoist
+        refreshMemberDisplays()
+    }, (status, text) => {
+        const input = document.getElementById("role-hoist")
+        if (input) input.checked = Boolean(role.hoist)
+        uiAlert(saveErrorMessage(text))
+    })
+}
+window.setRoleHoist = setRoleHoist
+
 function renderRoleEditorSidebar() {
     const box = document.getElementById("role-editor-sidebar")
     if (box) box.innerHTML = fillWith("role-sidebar-item", [...sortedRoles(), everyoneRole()])
@@ -454,15 +470,8 @@ function applyMemberRole(uid, roleId, has) {
 }
 window.applyMemberRole = applyMemberRole
 
-/** Names are coloured by the highest role: repaint the open member list. */
+/** Names are coloured by the highest role, groups follow the roles shown separately: repaint the member list. */
 function refreshMemberDisplays() {
-    const list = document.getElementById("member-list")
-    if (list && serv()) {
-        list.querySelectorAll(".name[data-uid]").forEach(el => {
-            const color = memberColor(Number(el.dataset.uid))
-            if (color) el.style.setProperty("--text2", color)
-            else el.style.removeProperty("--text2")
-        })
-    }
+    window.renderMemberList()
 }
 window.refreshMemberDisplays = refreshMemberDisplays

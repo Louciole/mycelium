@@ -6,14 +6,14 @@
             ${Subscribe("global.convs["+global.state.activeConv+"].name", ()=>{return global.convs[global.state.activeConv].name})}
         </div>
         <div>
-            <img class="icon" onclick="toggleMenu('member-list',true,'member-list-wrapper')" src="/static/icons/material/group.svg" style="margin-right: 0.8rem;">
+            <img class="icon member-list-toggle ${memberListOpen() ? 'active' : ''}" onclick="toggleMemberList()" title="${_t('Membres')}" src="/static/icons/material/group.svg" style="margin-right: 0.8rem;">
             <img class="icon" src="/static/icons/material/inbox.svg" style="margin-right: 0.8rem;">
             <img class="icon" src="/static/icons/material/help.svg">
         </div>
     </div>
 
     <div class="inline" style="width: 100%;height: calc(100svh - 3rem);">
-        <div style="display: flex;flex-direction: column;align-items: center;width:100%;height: 100%">
+        <div style="display: flex;flex-direction: column;align-items: center;width:100%;min-width: 0;height: 100%">
             <div class="scrollable bottom-margin">
                 ${Subscribe('global.convs['.concat(global.state.activeConv,'].messages'),()=>fillWith('messageGroup',global.convs[global.state.activeConv].messageGroups||[]), undefined, {"repaint":()=>(repaintConv(sub, value))})}
                 ${getTemplate('welcomeTextChannelElement')}
@@ -52,7 +52,7 @@
 
             ${includeTemplate('chat-pickers')}
         </div>
-        <div id="member-list-wrapper"></div>
+        ${includeTemplate('member-list-wrapper')}
 
         <div id="upload-wrapper" ondragleave="if(!global.state.isMobile){event.preventDefault();event.currentTarget.parentElement.classList.remove('dragging')}" ondrop="if(!global.state.isMobile)dropFileMessage(event)">
             <div>

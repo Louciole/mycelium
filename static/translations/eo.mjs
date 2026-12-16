@@ -796,4 +796,7 @@ export let lang = {
     "Terminé": "Farite",
     "Fermer": "Fermi",
     "Retour": "Reen",
+    "Offline": "Eksterrete",
+    "Afficher les membres ayant ce rôle séparément des autres membres en ligne": "Montri membrojn kun ĉi tiu rolo aparte de aliaj enretaj membroj",
+    "Un membre apparaît sous le plus élevé de ses rôles affichés séparément.": "Membro aperas sub la plej alta el siaj aparte montrataj roloj.",
 }

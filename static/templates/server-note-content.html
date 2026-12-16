@@ -7,7 +7,7 @@
     ${Subscribe('global.state.noteCursors', () => global.state.noteCursors?.people.length ? fillWith('note-people', [global.state.noteCursors]) : '', 'note-people-host')}
     ${Subscribe('global.state.noteSaveFailed', () => global.state.noteSaveFailed ? getTemplate('note-save-status') : '')}
     <div>
-        <img class="icon" onclick="toggleMenu('member-list',true,'member-list-wrapper')" src="/static/icons/material/group.svg">
+        <img class="icon member-list-toggle ${memberListOpen() ? 'active' : ''}" onclick="toggleMemberList()" title="${_t('Membres')}" src="/static/icons/material/group.svg">
     </div>
 </div>
 
@@ -27,7 +27,7 @@
         <div class="note-page-tail" onclick="global.state.noteEditor.focusEnd()"></div>
         ${Subscribe('global.state.noteCursors', () => global.state.noteCursors ? fillWith('note-cursors', [global.state.noteCursors]) : '', 'note-cursors-host')}
     </div>
-    <div id="member-list-wrapper"></div>
+    ${includeTemplate('member-list-wrapper')}
 </div>
 ${Subscribe('global.state.slashMenu', () => getTemplate('slash-menu'))}
 ${Subscribe('global.state.cellPick', () => global.state.cellPick ? fillWith('note-cell-pick', [global.state.cellPick]) : '')}

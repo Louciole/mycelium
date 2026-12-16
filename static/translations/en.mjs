@@ -1159,4 +1159,7 @@ export let lang = {
     "Tout en bas": "To the bottom",
     "Terminé": "Done",
     "Fermer": "Close",
+    "Offline": "Offline",
+    "Afficher les membres ayant ce rôle séparément des autres membres en ligne": "Display role members separately from online members",
+    "Un membre apparaît sous le plus élevé de ses rôles affichés séparément.": "A member shows under the highest of their roles displayed separately.",
 }

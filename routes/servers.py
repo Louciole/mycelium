@@ -14,6 +14,7 @@ from constants import USER_STORAGE_QUOTA, SERVER_STORAGE_QUOTA
 import permissions
 from routes.roles import notify_permissions_changed
 from routes.note_images import release_note_images
+from routes.moderation import _notify_server, _remove_membership
 
 CHANNEL_TYPES = ("textual", "vocal", "drive", "note", "forum")
 CHANNEL_TABLES = ("textual_channel", "vocal_channel", "drive_channel", "notes_channel", "forum_channel")
@@ -99,8 +100,10 @@ def get_user_servers(self):
 @Server.expose
 def leave_server(self, server_id):
     uid = self.getUser()
-    record = self.require_member(uid, server_id)
-    self.db.deleteSomething("accessserver", record["id"])
+    self.require_member(uid, server_id)
+    _remove_membership(self, int(server_id), uid)   # its roles too, as for a kick
+    _notify_server(self, int(server_id), {"type": "server_member_removed",
+                                          "content": {"server_id": int(server_id), "account": uid}})
     return json.dumps({"ok": True})
 
 

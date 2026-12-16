@@ -929,11 +929,6 @@ section{
     align-items: flex-end;
 }
 
-#member-list .pfp{
-    cursor: pointer;
-    min-height: 2rem;
-}
-
 #message-menu{
     display: flex;
     align-items: center;
@@ -3933,30 +3928,6 @@ img[src=""]{   /* no file: attachmentUrl() of an unset pfp */
     color: var(--text2);
 }
 
-#member-list-wrapper {
-    height: 100%;
-    width: fit-content;
-    background: var(--bg2);
-}
-
-#member-list{
-    height: 100%;
-    min-width: 15ch;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 1rem;
-    box-sizing: border-box;
-    gap: 0.8rem;
-    overflow-x: hidden;
-    overflow-y: auto;
-}
-
-#member-list > .inline{
-    height: 2rem;
-}
-
 .roleList h2 {
     font-size: 0.8rem;
     color: var(--text);
@@ -4449,15 +4420,6 @@ img[src=""]{   /* no file: attachmentUrl() of an unset pfp */
     gap: 0.3rem;
 }
 
-#member-list .name{
-    width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    cursor:pointer;
-    color: var(--text2);
-}
-
 /* Mobile: the two "screens" become a single horizontal track that slides.
    Pane A = server rail (70px) + channel/conv list (rest) = 100vw.
    Pane B = content = 100vw. --pane-x: 0 shows A, -100vw shows B. */
@@ -4495,11 +4457,6 @@ img[src=""]{   /* no file: attachmentUrl() of an unset pfp */
     width: 100%;
     height: 100%;
     object-fit: cover;
-}
-
-.member-list-header h3{
-    font-size: 0.8rem;
-    margin: 0;
 }
 
 .avatar-selector {
@@ -4845,6 +4802,9 @@ input:checked + .slider:before {
 
 .drive-bar-btn:hover { background: var(--text3); }
 .drive-bar-btn.danger { color: var(--red) !important; }
+
+.drive-body-row { display: flex; flex: 1; min-height: 0; }
+.drive-column { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 
 .drive-main {
     display: flex;
@@ -12078,3 +12038,91 @@ body.offline [data-needs-network] {
 @media (prefers-reduced-motion: reduce){
     .gif-board.sheet, .gif-board.sheet.visible{ transition: none; }
 }
+
+/* ── Member list (static/member-list.mjs): a fixed-width column beside server channels ── */
+#member-list-wrapper{
+    flex: 0 0 auto;
+    height: 100%;
+    min-height: 0;
+    background: var(--bg2);
+}
+#member-list-wrapper:not(.open){ display: none; }
+#member-list{
+    width: 15rem;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 0 0.5rem 1rem;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+}
+.member-group-title{
+    margin: 1.2rem 0.5rem 0.3rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--text2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#member-list .member{
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    height: 2.6rem;
+    padding: 0 0.5rem;
+    border-radius: 6px;
+    cursor: pointer;
+}
+#member-list .member:hover{ background: color-mix(in srgb, var(--text) 7%, transparent); }
+#member-list .member.offline{ opacity: 0.45; }
+#member-list .member.offline:hover{ opacity: 1; }
+#member-list .member .pfp{
+    flex: 0 0 auto;
+    height: 2rem;
+    width: 2rem;
+    margin: 0;
+    background-size: cover;
+    background-position: center;
+    background-color: var(--bg3);
+}
+#member-list .member-text{
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    flex: 1;
+    min-width: 0;
+}
+#member-list .name, #member-list .member-status{
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+#member-list .name{ color: var(--text2); font-weight: 500; line-height: 1.25; }
+#member-list .member:hover .name:not([style]){ color: var(--text); }
+#member-list .member-status{ font-size: 0.72rem; line-height: 1.2; color: var(--text2); }
+#member-list .member-status img{ height: 1em; vertical-align: -0.15em; }
+img.icon.member-list-toggle.active{ filter: brightness(0) invert(1); }   /* white: brighter than the closed state */
+.member-list-total{ margin: 1rem 0.5rem 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--text); }
+
+/* Mobile: a drawer over the content (#content is the containing block of position:fixed) */
+.mobile #member-list-wrapper.open{
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    justify-content: flex-end;
+    background: rgb(0 0 0 / 45%);
+}
+.mobile #member-list{
+    width: min(82vw, 20rem);
+    background: var(--bg2);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    box-shadow: -4px 0 16px rgb(0 0 0 / 35%);
+}
+.mobile #member-list-wrapper.opening #member-list{ animation: member-drawer-in .2s ease-out; }
+.mobile #member-list .member{ height: 3rem; }
+@keyframes member-drawer-in{ from{ transform: translateX(100%); } }

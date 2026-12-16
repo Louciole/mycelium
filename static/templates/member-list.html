@@ -1,6 +1,4 @@
-<div id="member-list">
-    <div class="member-list-header">
-    <h3> TOTAL - ${channelMemberList().length}</h3>
-    </div>
-    ${fillWith('member-list-item', channelMemberList())}
-</div>
+<aside id="member-list" aria-label="${_t('Membres')}">
+    <h3 class="member-list-total">TOTAL — ${channelMemberList().length}</h3>
+    ${fillWith('member-list-group', memberListGroups())}
+</aside>

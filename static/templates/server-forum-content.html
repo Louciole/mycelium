@@ -7,7 +7,7 @@
         </div>
         <div class="forum-header-actions">
             <img class="icon" id="forum-settings-btn" ${channelGate(global.state.activeChan.id, 'forum', 'manage-channels')} src="/static/icons/material/settings.svg" title="${_t('Forum settings')}" onclick="openForumSettings(${global.state.activeChan.id})">
-            <img class="icon" onclick="toggleMenu('member-list',true,'member-list-wrapper')" src="/static/icons/material/group.svg">
+            <img class="icon member-list-toggle ${memberListOpen() ? 'active' : ''}" onclick="toggleMemberList()" title="${_t('Membres')}" src="/static/icons/material/group.svg">
         </div>
     </div>
 
@@ -92,6 +92,6 @@
 
             ${Subscribe('global.forums['+global.state.activeChan.id+']', ()=>renderForumPosts(global.state.activeChan.id))}
         </div>
-        <div id="member-list-wrapper"></div>
+        ${includeTemplate('member-list-wrapper')}
     </div>
 </div>

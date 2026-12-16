@@ -54,8 +54,7 @@ test.describe('HTML escaping of user-controlled names - E2E', () => {
         // 2) Member list: display name is literal text.
         await icon.click();
         await page.waitForFunction((id) => Number(window.global?.state?.currentServer?.id) === Number(id), serverId);
-        await page.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
-        const memberName = page.locator(`#member-list .name[onclick^="toggleProfileInfo(${userId},"]`);
+        const memberName = page.locator(`#member-list .member[data-uid="${userId}"] .name`);
         await expect(memberName).toHaveText(displayName);
         await expect(memberName.locator('b')).toHaveCount(0);
 

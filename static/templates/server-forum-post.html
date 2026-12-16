@@ -15,12 +15,12 @@
                     + `<img class="icon${post.locked ? ' active' : ''}" id="forum-lock-btn" ${gate} src="/static/icons/material/${post.locked ? 'lock' : 'lock_open'}.svg" title="${_t(post.locked ? "Unlock post" : "Lock post")}" onclick="toggleLockPost(${id})">`
                     + `<img class="icon" id="forum-delete-btn" ${post.author === global.user.id ? '' : gate} src="/static/icons/material/trash.svg" title="${_t("Delete post")}" onclick="deleteForumPost(${id})">`
             })()}
-            <img class="icon" onclick="toggleMenu('member-list',true,'member-list-wrapper')" src="/static/icons/material/group.svg">
+            <img class="icon member-list-toggle ${memberListOpen() ? 'active' : ''}" onclick="toggleMemberList()" title="${_t('Membres')}" src="/static/icons/material/group.svg">
         </div>
     </div>
 
     <div class="inline" style="width: 100%;height: calc(100svh - 3rem);">
-        <div style="display: flex;flex-direction: column;align-items: center;width:100%;height: 100%">
+        <div style="display: flex;flex-direction: column;align-items: center;width:100%;min-width: 0;height: 100%">
             <div class="scrollable bottom-margin">
                 ${Subscribe('global.convs['.concat(global.state.activeConv,'].messages'),()=>fillWith('messageGroup',global.convs[global.state.activeConv].messageGroups||[]), undefined, {"repaint":()=>(repaintConv(sub, value))})}
                 <div class="forum-thread-header">
@@ -66,7 +66,7 @@
 
             ${includeTemplate('chat-pickers')}
         </div>
-        <div id="member-list-wrapper"></div>
+        ${includeTemplate('member-list-wrapper')}
 
         <div id="upload-wrapper" ondragleave="event.preventDefault(); event.currentTarget.parentElement.classList.remove('dragging')" ondrop="dropFileMessage(event)">
             <div>

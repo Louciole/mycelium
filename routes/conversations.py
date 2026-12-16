@@ -6,6 +6,7 @@ the class (see server.py).
 import json
 
 from vesta import Server, HTTPError
+from params import int_param, json_param, is_int
 from message_helpers import (_enrichMessagesWithPolls, _enrichMessagesWithReactions,
                              _enrichMessagesWithConvBlocks)
 
@@ -96,11 +97,17 @@ def get_conv_content(self, conv_id):
 @Server.expose
 def subscribe(self, client_id, cat, items):
     uid = self.getUser()
+    client_id = int_param(self, client_id, "client_id")
     client_infos = self.db.getSomething("active_client",client_id)
     if not client_infos or client_infos.get("userid") != uid:
         raise HTTPError(self.response,403, "forbidden")
 
     if cat=="user":
-        users = self.db.getFilters("mycelium_account", ["id", "in", json.loads(items)])
-        for user in users:
-            self.db.insertDict("subscription", {"client":client_id,"account": user["id"]})
+        # Called again for the users loaded later (crud.mjs loadUsers): already followed ones are skipped
+        ids = json_param(self, items, list, "items")
+        if not all(is_int(i) for i in ids):
+            raise HTTPError(self.response, 400, "invalid items")
+        with self.db.pool.connection() as conn:
+            conn.execute("insert into subscription (client, account)"
+                         " select %s, id from mycelium_account where id = any(%s)"
+                         " on conflict do nothing", (client_id, ids))

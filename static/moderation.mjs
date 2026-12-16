@@ -289,9 +289,7 @@ function removeServerMember(serverId, accountId) {
     const serv = global.servers?.[serverId];
     if (serv?.members?.[accountId]) delete serv.members[accountId];
     if (!isCurrent) return;
-    // The member list is a plain fillWith render: repaint it if it's on screen.
-    const list = document.getElementById("member-list");
-    if (list) list.outerHTML = getTemplate("member-list");
+    window.renderMemberList();
 }
 window.removeServerMember = removeServerMember;
 

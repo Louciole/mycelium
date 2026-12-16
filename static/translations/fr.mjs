@@ -805,4 +805,7 @@ export let lang = {
     "Couleur personnalisée": "Couleur personnalisée",
     "Terminé": "Terminé",
     "Fermer": "Fermer",
+    "Offline": "Hors ligne",
+    "Afficher les membres ayant ce rôle séparément des autres membres en ligne": "Afficher les membres ayant ce rôle séparément des autres membres en ligne",
+    "Un membre apparaît sous le plus élevé de ses rôles affichés séparément.": "Un membre apparaît sous le plus élevé de ses rôles affichés séparément.",
 }

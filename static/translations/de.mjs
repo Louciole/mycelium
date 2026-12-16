@@ -809,4 +809,7 @@ export let lang = {
     "Terminé": "Fertig",
     "Fermer": "Schließen",
     "Retour": "Zurück",
+    "Offline": "Offline",
+    "Afficher les membres ayant ce rôle séparément des autres membres en ligne": "Mitglieder mit dieser Rolle getrennt von anderen Online-Mitgliedern anzeigen",
+    "Un membre apparaît sous le plus élevé de ses rôles affichés séparément.": "Ein Mitglied erscheint unter der höchsten seiner getrennt angezeigten Rollen.",
 }

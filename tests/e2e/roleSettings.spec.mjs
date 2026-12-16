@@ -277,7 +277,6 @@ test.describe('Server settings › Roles', () => {
         await openServer(s.owner, s.serverId);
         release();
         await s.owner.locator('#profileInfo').waitFor({ state: 'attached', timeout: 10000 });
-        await s.owner.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
         await s.owner.locator(`#member-list .name[data-uid="${s.ownerId}"]`).click();
         await expect(s.owner.locator('#profileInfo .roleTag')).toContainText('Racer');
         await s.close();
@@ -319,7 +318,6 @@ test.describe('Server settings › Roles', () => {
         await expect(s.owner.locator(`.mention-role[data-mention-id="${roleId}"]`).last()).toHaveText(`@${evil}`);
 
         // Profile card role tag
-        await s.owner.locator('img[onclick*="toggleMenu(\'member-list\'"]').first().click();
         await s.owner.locator(`#member-list .name[data-uid="${s.ownerId}"]`).click();
         await expect(s.owner.locator('#profileInfo .roleTag').first()).toContainText(evil);
 

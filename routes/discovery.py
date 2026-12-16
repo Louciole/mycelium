@@ -9,6 +9,7 @@ import datetime
 
 from vesta import Server, HTTPError
 from constants import B62
+from routes.moderation import _notify_server
 
 
 @Server.expose
@@ -172,6 +173,7 @@ def join_community_server(self, server_id):
 
     # Add user to server
     self.db.insertDict('accessserver', {'account': uid, 'server': server_id})
+    notify_member_added(self, server_id, uid)
 
     return json.dumps({"success": True, "server_id": server_id})
 
@@ -243,6 +245,12 @@ def create_invitation(self, server_id, channel_id=None, channel_type=None, pref=
     return link
 
 
+def notify_member_added(self, server_id, account):
+    """The other members' clients add the newcomer to the server (static/member-list.mjs addServerMember)."""
+    _notify_server(self, int(server_id), {"type": "server_member_added",
+                                          "content": {"server_id": int(server_id), "account": account}}, exclude=account)
+
+
 @Server.expose
 def join_server(self, invite_code):
     """Joins the invitation's server (a member just follows it) and says where it leads:
@@ -257,6 +265,7 @@ def join_server(self, invite_code):
         raise HTTPError(self.response, 403, "banned from this server")
     if not self.db.getFilters("accessserver", ["account", "=", uid, "and", "server", "=", res["server"]]):
         self.db.insertDict("accessserver", {"account": uid, "server": res["server"]})
+        notify_member_added(self, res["server"], uid)
     return json.dumps({"server": res["server"], "channel": res.get("channel"), "channel_type": res.get("channel_type")})
 
 

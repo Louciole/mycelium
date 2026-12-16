@@ -75,11 +75,14 @@ test.describe('Drive — E2E', () => {
         await expect(page).toHaveURL(new RegExp(`#${serverId}/drive/${driveId}$`));
         await expect(page.locator('.drive-empty')).toBeVisible();
 
-        // ── Menus toggle on their button; the member list opens ───────────────
+        // ── Menus toggle on their button; the member list (open by default) toggles ──
         await page.locator('.drive-chip[data-filter="type"]').click();
         await expect(page.locator('.drive-context-menu')).toBeVisible();
         await page.locator('.drive-chip[data-filter="type"]').click();
         await expect(page.locator('.drive-context-menu')).toHaveCount(0);
+        await expect(page.locator('#member-list')).toBeVisible();
+        await page.locator('#drive-view .selected-info img[src$="group.svg"]').click();
+        await expect(page.locator('#member-list')).toHaveCount(0);
         await page.locator('#drive-view .selected-info img[src$="group.svg"]').click();
         await expect(page.locator('#member-list')).toBeVisible();
 

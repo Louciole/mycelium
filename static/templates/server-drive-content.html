@@ -6,29 +6,34 @@
             ${Subscribe("global.convs["+global.state.activeChan.id+"].name", ()=>{return escapeHTML(global.convs[global.state.activeChan.id].name)})}
         </div>
         <div>
-            <img class="icon" onclick="toggleMenu('member-list',true,'member-list-wrapper')" src="/static/icons/material/group.svg">
+            <img class="icon member-list-toggle ${memberListOpen() ? 'active' : ''}" onclick="toggleMemberList()" title="${_t('Membres')}" src="/static/icons/material/group.svg">
         </div>
     </div>
 
-    <div class="drive-top">
-        <nav class="drive-breadcrumb" aria-label="${_t('Path')}">
-            ${Subscribe('global.drive.crumbs', ()=>driveCrumbsHtml(), 'drive-crumbs')}
-        </nav>
-        ${Subscribe('global.drive.viewbtns', ()=>driveViewButtonsHtml(), 'drive-view-btns')}
-    </div>
-    ${Subscribe('global.drive.toolbar', ()=>driveToolbarHtml(), 'drive-toolbar')}
+    <div class="drive-body-row">
+        <div class="drive-column">
+            <div class="drive-top">
+                <nav class="drive-breadcrumb" aria-label="${_t('Path')}">
+                    ${Subscribe('global.drive.crumbs', ()=>driveCrumbsHtml(), 'drive-crumbs')}
+                </nav>
+                ${Subscribe('global.drive.viewbtns', ()=>driveViewButtonsHtml(), 'drive-view-btns')}
+            </div>
+            ${Subscribe('global.drive.toolbar', ()=>driveToolbarHtml(), 'drive-toolbar')}
 
-    <div class="drive-main">
-        <div id="drive-files-list" class="drive-scroll"
-             ondragover="onDriveUploadDragOver(event)"
-             ondragleave="onDriveUploadDragLeave(event)"
-             ondrop="handleDriveExternalDrop(event)"
-             ontouchstart="onDriveTouchStart(event)" ontouchmove="onDriveTouchEnd()" ontouchend="onDriveTouchEnd()" ontouchcancel="onDriveTouchEnd()"
-             onclick="if(!event.target.closest('.drive-item')) clearDriveSelection()">
-            ${Subscribe('global.drive.body', ()=>driveBodyHtml(), 'drive-body')}
+            <div class="drive-main">
+                <div id="drive-files-list" class="drive-scroll"
+                     ondragover="onDriveUploadDragOver(event)"
+                     ondragleave="onDriveUploadDragLeave(event)"
+                     ondrop="handleDriveExternalDrop(event)"
+                     ontouchstart="onDriveTouchStart(event)" ontouchmove="onDriveTouchEnd()" ontouchend="onDriveTouchEnd()" ontouchcancel="onDriveTouchEnd()"
+                     onclick="if(!event.target.closest('.drive-item')) clearDriveSelection()">
+                    ${Subscribe('global.drive.body', ()=>driveBodyHtml(), 'drive-body')}
+                </div>
+                ${Subscribe('global.drive.details', ()=>driveDetailsHtml(), 'drive-details-wrap')}
+            </div>
         </div>
-        ${Subscribe('global.drive.details', ()=>driveDetailsHtml(), 'drive-details-wrap')}
-        <div id="member-list-wrapper"></div>
+        <!-- Beside the whole drive, from under the header (as in a text channel) -->
+        ${includeTemplate('member-list-wrapper')}
     </div>
 </div>
 
