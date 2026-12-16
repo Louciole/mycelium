@@ -10,6 +10,7 @@
 // The service worker is registered in main.html (on load, not on localhost): without one, nothing here runs.
 
 import global from "/static/framework/global.mjs"
+import {inCall} from "/static/webrtc.mjs"
 
 const CHECK_EVERY = 60 * 60 * 1000   // a tab left open for days still hears of a deploy (the browser
                                      // itself checks only on navigations)
@@ -48,11 +49,6 @@ function watch(worker) {
         // installed with a controller in place: a new version, waiting (without one: the first install)
         if (worker.state === 'installed' && navigator.serviceWorker.controller) showToast('install')
     })
-}
-
-function inCall() {
-    const calls = global.state.callManager
-    return !!calls?.currentCall && ['active', 'calling'].includes(calls.callState)
 }
 
 function showToast(step) {

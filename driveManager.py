@@ -616,20 +616,6 @@ class DriveManager:
             "files": files,
         }, default=str)
 
-    def get_files(self, drive_id, parent_folder=None):
-        """Kept for older clients (the mobile bundle); list_drive replaces it."""
-        uid = self.srv.getUser()
-        self._get_drive_access(drive_id, uid)
-        parent_folder = self._resolve_folder(drive_id, parent_folder)
-        return json.dumps(self._listing(drive_id, parent_folder)[1], default=str)
-
-    def get_folders(self, drive_id, parent_folder=None):
-        """Kept for older clients (the mobile bundle); list_drive replaces it."""
-        uid = self.srv.getUser()
-        self._get_drive_access(drive_id, uid)
-        parent_folder = self._resolve_folder(drive_id, parent_folder)
-        return json.dumps(self._listing(drive_id, parent_folder)[0], default=str)
-
     def preview_file(self, file_id, max_bytes=2000):
         uid = self.srv.getUser()
 
@@ -882,36 +868,6 @@ class DriveManager:
             parent = self.srv.db.getSomething("drive_folder", current)
             current = parent["parent_folder"] if parent else None
         return False
-
-    def move_file(self, file_id, target_folder=None):
-        uid = self.srv.getUser()
-
-        file_info = self.srv.db.getSomething("drive_file", file_id)
-        if not file_info:
-            raise HTTPError(self.srv.response, 404, "File not found")
-
-        self._get_drive_write_access(file_info["drive_channel"], uid)
-        target_folder = self._resolve_folder(file_info["drive_channel"], target_folder, status=400)
-
-        self.srv.db.edit("drive_file", file_id, "parent_folder", target_folder)
-        self.notify_changed(file_info["drive_channel"])
-        return json.dumps({"status": "ok"})
-
-    def move_folder(self, folder_id, target_folder=None):
-        uid = self.srv.getUser()
-
-        folder_info = self.srv.db.getSomething("drive_folder", folder_id)
-        if not folder_info:
-            raise HTTPError(self.srv.response, 404, "Folder not found")
-
-        self._get_drive_write_access(folder_info["drive_channel"], uid)
-        target_folder = self._resolve_folder(folder_info["drive_channel"], target_folder, status=400)
-        if target_folder is not None and self._is_inside(folder_id, target_folder):
-            raise HTTPError(self.srv.response, 400, "Cannot move a folder into itself or one of its descendants")
-
-        self.srv.db.edit("drive_folder", folder_id, "parent_folder", target_folder)
-        self.notify_changed(folder_info["drive_channel"])
-        return json.dumps({"status": "ok"})
 
     def move_items(self, items, target_folder=None):
         uid = self.srv.getUser()

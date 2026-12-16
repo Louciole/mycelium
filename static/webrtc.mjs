@@ -2253,6 +2253,12 @@ export function formatDuration(ms) {
 }
 window.formatDuration = formatDuration;
 
+/** In a call, or ringing one: what a reload or an account switch would cut. */
+export function inCall() {
+    const cm = global.state.callManager;
+    return !!cm?.currentCall && ['active', 'calling'].includes(cm.callState);
+}
+
 // Short synthesized cues (no audio assets needed): join/leave and mic/headset toggles.
 const VOICE_CUES = {
     join:     [[523, 0], [784, 0.09]],

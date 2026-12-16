@@ -31,6 +31,7 @@ import time
 from psycopg.types.json import Jsonb
 
 from vesta import Server, HTTPError
+from params import int_param
 
 import mailer
 
@@ -41,14 +42,6 @@ RESEND_AFTER = 60                 # seconds between two codes to one address
 CODES_PER_DAY = 5                 # codes per address and day: with CODE_TRIES, 25 guesses a day
 PUBLIC_FIELDS = ("id", "server", "address", "display_name", "smtp_host", "smtp_port", "smtp_user", "verified_at", "created_at")
 
-
-def _int(self, value):
-    if isinstance(value, bool):
-        raise HTTPError(self.response, 400, "invalid")
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise HTTPError(self.response, 400, "invalid")
 
 
 def _text(self, value, limit, default=""):
@@ -65,7 +58,7 @@ def _public(row):
 
 
 def _identity(self, uid, identity_id):
-    row = self.db.getSomething("mail_identity", _int(self, identity_id))
+    row = self.db.getSomething("mail_identity", int_param(self, identity_id))
     if not row:
         raise HTTPError(self.response, 404, "not found")
     self.require_server_perm(uid, row["server"], "manage-mail")
@@ -262,7 +255,7 @@ def _login_only(fields, password):
 def _endpoint(self, smtp_host, smtp_port):
     """(host, port) typed by the user, checked before any thread starts."""
     host = _text(self, smtp_host, 253).lower()
-    port = _int(self, 587 if smtp_port is None else smtp_port)
+    port = int_param(self, 587 if smtp_port is None else smtp_port)
     if not mailer.captured_host(host):
         try:
             mailer.check_endpoint(host, port)
@@ -280,9 +273,9 @@ def get_mail_identities(self, server_id, channel_id=None):
     """The server's addresses. With channel_id (a notes channel where the user holds
     send-mail): only the verified ones, for the mail block. Without: manage-mail."""
     uid = self.getUser()
-    server_id = _int(self, server_id)
+    server_id = int_param(self, server_id)
     if channel_id is not None:
-        chan = self.require_channel_access(uid, _int(self, channel_id), "note", "send-mail")
+        chan = self.require_channel_access(uid, int_param(self, channel_id), "note", "send-mail")
         if chan["server"] != server_id:
             raise HTTPError(self.response, 403, "forbidden")
     else:
@@ -298,7 +291,7 @@ def get_mail_identities(self, server_id, channel_id=None):
 def detect_mail_server(self, server_id, address):
     """Job: the SMTP server the add form proposes for an address (may query DNS)."""
     uid = self.getUser()
-    self.require_server_perm(uid, _int(self, server_id), "manage-mail")
+    self.require_server_perm(uid, int_param(self, server_id), "manage-mail")
     address = _text(self, address, 254)
     if not mailer.valid_address(address):
         raise HTTPError(self.response, 400, "invalid")
@@ -310,7 +303,7 @@ def add_mail_identity(self, server_id, address, password, display_name="", smtp_
     """Job: log into the mailbox and send it its verification code. Retrying an address
     that isn't verified yet replaces its settings (once the login worked)."""
     uid = self.getUser()
-    server_id = _int(self, server_id)
+    server_id = int_param(self, server_id)
     self.require_server_perm(uid, server_id, "manage-mail")
     address = _text(self, address, 254)
     display_name = _text(self, display_name, 100)

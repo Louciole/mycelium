@@ -69,14 +69,9 @@ test.describe('DM notification bubbles', () => {
             await expect(bubble(reader, convId)).toHaveCount(1, { timeout: 10000 });
             await expect(reader.locator(`#conv${convId}`)).toHaveClass(/unread/);
 
-            // ── Legacy consult_notifs (bundles from before mark_conv_read) still clears it everywhere
-            const rowId = await reader.evaluate(async () => {
-                const r = await fetch('/get_user_info', { credentials: 'include' });
-                return (await r.json()).notifs[0]?.id;
-            });
-            expect(rowId).toBeTruthy();
-            expect((await reader.evaluate((id) => fetch(`/consult_notifs?notif_id=${id}`,
-                { method: 'POST', credentials: 'include' }).then(r => r.status), rowId))).toBe(200);
+            // ── mark_conv_read from elsewhere (another device) clears it everywhere
+            expect((await reader.evaluate((id) => fetch(`/mark_conv_read?conv_id=${id}`,
+                { method: 'POST', credentials: 'include' }).then(r => r.status), convId))).toBe(200);
             await expect(bubble(reader, convId)).toHaveCount(0, { timeout: 10000 });
             await expect(reader.locator(`#conv${convId}`)).not.toHaveClass(/unread/);
         } finally {

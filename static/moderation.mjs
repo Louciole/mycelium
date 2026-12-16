@@ -6,7 +6,7 @@ import global from "./framework/global.mjs";
 import {xhr} from "./framework/templating.mjs";
 import {deleteElementDict} from "./framework/vesta.mjs";
 
-// Synchronous JSON GET (mirrors admin.mjs/getDashboard's pattern).
+// Synchronous JSON GET.
 function apiGet(endpoint) {
     const req = xhr(endpoint, () => {}, "GET", false);
     if (req.status === 200) {

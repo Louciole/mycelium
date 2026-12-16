@@ -24,17 +24,6 @@ function getFlagEmoji(langCode) {
         .join('');
 }
 
-/**
- * Get language label with flag
- * Format: "🇫🇷 fr" (flag + code)
- * Agnostic: works with any ISO 639-1 language code
- */
-function getLanguageLabel(langCode) {
-    if (!langCode) return '';
-    const flag = getFlagEmoji(langCode);
-    return `${flag} ${langCode}`;
-}
-
 /** Languages a community server can declare, by code, with their native name. */
 export const SERVER_LANGUAGES = {
     fr: 'Français', en: 'English', es: 'Español', de: 'Deutsch', it: 'Italiano',
@@ -45,7 +34,6 @@ export const SERVER_LANGUAGES = {
 // Expose globally for templates
 window.SERVER_LANGUAGES = SERVER_LANGUAGES;
 window.getFlagEmoji = getFlagEmoji;
-window.getLanguageLabel = getLanguageLabel;
 
 // Helper to parse JSON arrays safely
 export function parseJsonArray(value, defaultValue = []) {

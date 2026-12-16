@@ -1,56 +1,27 @@
-from vesta import Server, HTTPError, HTTPRedirect, job, every, Retry
+from vesta import Server, HTTPError, HTTPRedirect, every
 import json
 import os
 import datetime
 import time
-import base64
 import hashlib
-import mimetypes
-import re
-from urllib.parse import quote
-
-# Firebase imports for FCM push notifications
-import firebase_admin
-from firebase_admin import credentials, messaging
-
-# websockets imports
-import websockets
 
 from callManager import CallManager
 from driveManager import DriveManager
 from forumManager import ForumMixin
+from push import PushMixin
+from storage import StorageMixin
+from relations import RelationsMixin
+from access import AccessMixin
 from message_helpers import _lookupMessagePlace
 from default_profile import random_display_name, random_default_pfp
-from constants import PATH, USER_STORAGE_QUOTA, SERVER_STORAGE_QUOTA
+from constants import PATH
 import mailer
 import mail_worker   # noqa: F401 (registers its worker job and periodic round)
 import periodic      # noqa: F401 (the worker's housekeeping)
-import permissions
 import ws_handlers
 
 
-class _FileStream:
-    """A file sent as the response body, block by block (Mycelium.send_download).
-    vesta's expose wrapper calls encode() on a non-bytes result and hands what it
-    returns to the WSGI server: here an iterator, never the whole file in memory."""
-    BLOCK = 256 * 1024
-
-    def __init__(self, path):
-        self.path = path
-
-    def __bool__(self):
-        return True
-
-    def encode(self):
-        return self._blocks()
-
-    def _blocks(self):
-        with open(self.path, 'rb') as fh:
-            while block := fh.read(self.BLOCK):
-                yield block
-
-
-class Mycelium(ForumMixin, Server):
+class Mycelium(AccessMixin, RelationsMixin, StorageMixin, PushMixin, ForumMixin, Server):
     features = {"websockets": True, "errors": {404: "/static/404.html"}}
 
     def __init__(self, *args, **kwargs):
@@ -58,21 +29,7 @@ class Mycelium(ForumMixin, Server):
         self.callManager = CallManager(self.db)
         self.drive = DriveManager(self)
 
-        self.push_enabled = False   # FCM/APNs pushes go out (sendPushNotification); /config tells the app
-        if not self.config.getboolean("server", "DEBUG"):
-            cred_path = os.path.join(PATH, "serviceAccountKey.json")
-            if os.path.exists(cred_path):
-                try:
-                    cred = credentials.Certificate(cred_path)
-                    firebase_admin.initialize_app(cred)
-                    self.push_enabled = True
-                    print("Firebase Admin SDK initialized successfully")
-                except Exception as e:
-                    print(f"Failed to initialize Firebase Admin SDK: {e}")
-            else:
-                print(f"Warning: {cred_path} not found. Push notifications will not work.")
-        else:
-            print("Running in DEBUG mode: Firebase Admin SDK initialization skipped.")
+        self._initPush()
 
         # Server mailboxes (routes/mail.py): their passwords are sealed with this key
         mailer.init_key(os.path.join(PATH, self.config.get("MAILING", "IDENTITY_KEY_PATH", fallback="mailing/mail_identities.fernet")))
@@ -86,115 +43,6 @@ class Mycelium(ForumMixin, Server):
     def onServe(self):
         routes.notes_sync.attach(self)   # the notes' NOTIFY channels, on the process's bus
 
-    def sendPushNotification(self, uid, data):
-        """
-        Send a generic push notification to a user's registered devices.
-        uid: target user ID
-        data: dict with 'title', 'body', and optional 'data' dict
-        """
-        # Do not send notifications in DEBUG mode
-        if self.config.getboolean("server", "DEBUG") or not getattr(self, "push_enabled", False):
-            return
-        # FCM calls are network round trips (100+ ms): the worker sends them (push_job), in
-        # order per account — a place's message push always leaves before its read push
-        self.enqueue("push", {"uid": uid, "data": data}, account=uid)
-
-    def _pushMessages(self, uid, data, tokens):
-        """The FCM messages of one push to one account's devices: [(message, token)]."""
-        title = data.get("title", "Mycelium")
-        body = data.get("body", "New activity")
-
-        # DATA-ONLY message on Android: no top-level `notification` block, so
-        # FCM delivers to MyceliumMessagingService.onMessageReceived() in ALL
-        # app states (foreground/background/killed). The native service builds
-        # the notification and attaches the inline "Reply" action — which is
-        # impossible with an OS-rendered notification payload. title/body are
-        # carried in `data` for the service to render.
-        data_payload = {k: str(v) for k, v in data.get("data", {}).items()}
-        data_payload["title"] = title
-        data_payload["body"] = body
-        # The account it's for: a phone shows only its active account's pushes
-        # (several accounts on one device, Vesta's switchAccount). One still in
-        # the tray after a switch must neither open nor answer as the new account.
-        data_payload["account"] = str(uid)
-
-        # iOS: show a visible alert. For DMs, attach the "MESSAGE_ACTION"
-        # category so the OS renders the inline reply field — that category
-        # is registered client-side via LocalNotifications.registerActionTypes
-        # and applies to remote push too. The reply text comes back through
-        # the Capacitor plugin's pushNotificationActionPerformed (inputValue).
-        aps = messaging.Aps(
-            alert=messaging.ApsAlert(title=title, body=body),
-            sound="default",
-            badge=1,
-            category="MESSAGE_ACTION" if data_payload.get("type") == "message" else None,
-        )
-        return [(messaging.Message(data=data_payload, android=messaging.AndroidConfig(priority="high"),
-                                   apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=aps)), token=t), t)
-                for t in tokens]
-
-    def _readPushMessages(self, uid, read, tokens):
-        data = {"type": "read", "convId": str(read["conv_id"]), "account": str(uid)}
-        if read.get("server_id") is not None:
-            data["serverId"] = str(read["server_id"])
-        return [(messaging.Message(
-            data=data,
-            android=messaging.AndroidConfig(priority="high"),
-            apns=messaging.APNSConfig(
-                headers={"apns-priority": "5", "apns-push-type": "background"},
-                payload=messaging.APNSPayload(aps=messaging.Aps(content_available=True))),
-            token=t), t) for t in tokens]
-
-    def sendPushBatch(self, payloads):
-        """In the worker: one round of pushes (no two for the same account, see vesta/jobs.py),
-        sent with send_each in groups of 500 messages; tokens FCM says are gone are forgotten."""
-        uids = list({p["uid"] for p in payloads})
-        rows = self.db._do(lambda c: c.execute(
-            "SELECT account, token FROM device_token WHERE account = ANY(%s)", (uids,)).fetchall())
-        tokens = {}
-        for r in rows:
-            tokens.setdefault(r["account"], []).append(r["token"])
-        out = []   # (message, token, index of its payload)
-        for i, p in enumerate(payloads):
-            mine = tokens.get(p["uid"])
-            if not mine:
-                continue
-            if p.get("read"):
-                messages = self._readPushMessages(p["uid"], p["read"], mine)
-            else:
-                print(f"[push] uid={p['uid']} type={p['data'].get('data', {}).get('type')} tokens={len(mine)}")
-                messages = self._pushMessages(p["uid"], p["data"], mine)
-            out += [(m, token, i) for m, token in messages]
-        # A group that fails (FCM unreachable…) is retried alone: the groups already sent aren't again
-        failed, error = set(), None
-        for start in range(0, len(out), 500):
-            group = out[start:start + 500]
-            try:
-                response = messaging.send_each([m for m, _, _ in group])
-            except Exception as e:
-                failed |= {i for _, _, i in group}
-                error = e
-                continue
-            if response.failure_count:
-                print(f"Failed to send {response.failure_count} push notifications")
-            for (_, token, _), resp in zip(group, response.responses):
-                if not resp.success and (isinstance(resp.exception, messaging.UnregisteredError)
-                                         or getattr(resp.exception, "code", None) == 'messaging/registration-token-not-registered'):
-                    try:
-                        self.db.deleteSomething("device_token", token, "token")
-                    except Exception as e:   # pruned next time: never a reason to send again
-                        print("[push] forgetting a token failed:", repr(e))
-        if failed:
-            raise Retry(failed, error)
-
-    def sendReadPush(self, uid, conv_id, server_id=None):
-        """A place was read on one of uid's devices: data-only push so every phone of
-        uid's drops its notification for it (MyceliumMessagingService, type "read").
-        No alert and no sound: an iOS background push (priority 5, push-type background,
-        as APNs requires for content-available only), read by capacitor-bridge.mjs."""
-        if self.config.getboolean("server", "DEBUG") or not getattr(self, "push_enabled", False):
-            return
-        self.enqueue("push", {"uid": uid, "read": {"conv_id": conv_id, "server_id": server_id}}, account=uid)
 
     @Server.expose
     def index(self):
@@ -559,95 +407,8 @@ class Mycelium(ForumMixin, Server):
         }, default=str)
 
 
-    def uploadDrive(self, user_id, drive_id, file, parent_folder=None):
-        return self.drive.upload(user_id, drive_id, file, parent_folder)
-
-    def isAdmin(self, uid):
-        """Platform admin: a mycelium-admin right in an op server. Read each time: a per-process
-        cache would outlive a change made on another instance."""
-        return self._hasAdminRight(uid)
-
-    def _hasAdminRight(self, uid):
-        """Check if user has mycelium_admin right"""
-        with self.db.pool.connection() as conn:
-            users_op_servs = conn.execute(
-                "SELECT * FROM op_servs, accessServer WHERE op_servs.server = accessServer.server AND accessServer.account = %s",
-                (uid,)
-            ).fetchall()
-
-        for user_op_serv in users_op_servs:
-            server_id = user_op_serv["server"]
-            # "mycelium-admin" is the key the role editor writes (static/access.mjs);
-            if self.checkAccessRights(uid, server_id, "mycelium-admin"):
-                return True
-
-        return False
-
     # --------------------------------STORAGE QUOTA--------------------------------
 
-    def _estimateBase64Size(self, data):
-        """Estimate the actual file size from base64-encoded data."""
-        if "," in data:
-            data = data.split(",")[1]
-        return int(len(data) * 3 / 4)
-
-    def _adjustStorage(self, server_id, delta):
-        """Add delta bytes (negative to decrement) to the right target for a server."""
-        if delta == 0:
-            return
-        personal = self.db.getFilters("personal_server", ["server", "=", server_id])
-        if personal:
-            with self.db.pool.connection() as conn:
-                conn.execute(
-                    "UPDATE mycelium_account SET storage_usage = GREATEST(0, storage_usage + %s) WHERE id = %s",
-                    (delta, personal[0]["owner"])
-                )
-        else:
-            with self.db.pool.connection() as conn:
-                conn.execute(
-                    "UPDATE server SET storage_usage = GREATEST(0, storage_usage + %s) WHERE id = %s",
-                    (delta, server_id)
-                )
-
-    def _adjustUserStorage(self, uid, delta):
-        """Add delta bytes (negative to decrement) directly to a user's storage_usage."""
-        if delta == 0:
-            return
-        with self.db.pool.connection() as conn:
-            conn.execute(
-                "UPDATE mycelium_account SET storage_usage = GREATEST(0, storage_usage + %s) WHERE id = %s",
-                (delta, uid)
-            )
-
-    def _checkQuota(self, server_id, size):
-        """Raise HTTPError 413 if adding size bytes would exceed the server's quota."""
-        personal = self.db.getFilters("personal_server", ["server", "=", server_id])
-        if personal:
-            target = self.db.getSomething("mycelium_account", personal[0]["owner"])
-            quota, target_type = USER_STORAGE_QUOTA, "user"
-        else:
-            target = self.db.getSomething("server", server_id)
-            quota, target_type = SERVER_STORAGE_QUOTA, "server"
-        usage = target.get("storage_usage", 0) if target else 0
-        if usage + size > quota:
-            raise HTTPError(self.response, 413, json.dumps({
-                "error": "storage_quota_exceeded",
-                "current_usage": usage,
-                "quota": quota,
-                "target_type": target_type
-            }))
-
-    def _checkUserQuota(self, uid, size):
-        """Raise HTTPError 413 if adding size bytes would exceed the user's personal quota."""
-        user = self.db.getSomething("mycelium_account", uid)
-        usage = user.get("storage_usage", 0) if user else 0
-        if usage + size > USER_STORAGE_QUOTA:
-            raise HTTPError(self.response, 413, json.dumps({
-                "error": "storage_quota_exceeded",
-                "current_usage": usage,
-                "quota": USER_STORAGE_QUOTA,
-                "target_type": "user"
-            }))
 
     # --------------------------------USER CONTENT--------------------------------
     # Uploads are served from a separate, cookieless site ([CONTENT] ORIGIN, e.g.
@@ -658,295 +419,20 @@ class Mycelium(ForumMixin, Server):
     # notes channel / message place), only through /attachment, which checks
     # access and redirects to a URL signed for nginx's secure_link.
 
-    def content_origin(self):
-        """The content site's origin, or "" when not configured: then uploads are
-        served from /static/attachments/ on the app's origin, as before."""
-        return self.config.get("CONTENT", "ORIGIN", fallback="").strip().rstrip("/")
-
-    def content_url(self, path, signed=False):
-        """URL of an upload (a saveFile path). `signed`: valid CONTENT_TTL to 2×CONTENT_TTL
-        seconds; the expiry is rounded so one file keeps the same URL for a while (the
-        browser cache keeps working). Signature = nginx secure_link_md5
-        "$secure_link_expires$uri $secret", base64url without padding."""
-        origin = self.content_origin()
-        if not origin:
-            return "/static/attachments/" + quote(path)
-        url = f"{origin}/{quote(path)}"
-        if signed:
-            ttl = self.content_ttl()
-            expires = (int(time.time()) // ttl + 2) * ttl
-            raw = f"{expires}/{path} {self.config.get('CONTENT', 'SECRET')}"
-            sig = base64.urlsafe_b64encode(hashlib.md5(raw.encode()).digest()).decode().rstrip("=")
-            url += f"?e={expires}&s={sig}"
-        return url
-
-    def content_ttl(self):
-        return self.config.getint("CONTENT", "TTL", fallback=3600)
-
-    def send_download(self, rel_path, filename):
-        """An upload's bytes as a download named `filename`, from the app's origin (so
-        <a download> and the mobile blob download work). Callers check access first."""
-        disk_path = os.path.join(self.path, "static", "attachments", rel_path)
-        if not os.path.isfile(disk_path):
-            raise HTTPError(self.response, 404, "File not found on disk")
-        mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        size = os.path.getsize(disk_path)
-        # ASCII fallback + RFC 5987 UTF-8 name: quotes, newlines or accents in a
-        # filename must not break (or inject into) the header.
-        fallback = re.sub(r'[^A-Za-z0-9._ -]', '_', filename) or "download"
-        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
-        self.response.headers.append(('Content-Type', mime_type))
-        # attachment: downloaded, never rendered here. X-Content-Type-Options: nosniff
-        # is applied globally by vesta (http/response.py), so the bytes aren't sniffed
-        # into an active type either; the sandbox CSP is the backstop if a browser
-        # renders it anyway (an opaque origin, no scripts).
-        self.response.headers.append(('Content-Disposition', disposition))
-        self.response.headers.append(('Content-Security-Policy', "sandbox; default-src 'none'"))
-        self.response.headers.append(('Content-Length', str(size)))
-        # Streamed: drive files can be many GB. fastpysgi pulls the iterator one
-        # block at a time as the socket drains (vesta's expose returns encode()).
-        return _FileStream(disk_path)
-
-    def _isFilepathOrphaned(self, filepath, exclude_message_id=None, exclude_drive_file_id=None):
-        """
-        Return True if no other message attachment, drive_file or GIF of the library still references this filepath.
-        Pass the IDs being deleted so they are excluded from the check.
-        Shared by message deletion (routes/messaging) and DriveManager.delete_file.
-        """
-        # Check drive_file table
-        with self.db.pool.connection() as conn:
-            if exclude_drive_file_id:
-                drive_refs = conn.execute(
-                    "SELECT id FROM drive_file WHERE filepath = %s AND id != %s",
-                    (filepath, exclude_drive_file_id)
-                ).fetchall()
-            else:
-                drive_refs = conn.execute(
-                    "SELECT id FROM drive_file WHERE filepath = %s",
-                    (filepath,)
-                ).fetchall()
-        if drive_refs:
-            return False
-
-        # The GIF library owns its files (routes/gifs.py releases them): a message deleted here
-        # never takes a library GIF's file away, nor refunds its sender for it
-        with self.db.pool.connection() as conn:
-            gif_refs = conn.execute("SELECT id FROM gif WHERE file = %s", (filepath,)).fetchall()
-        if gif_refs:
-            return False
-
-        # Check message.attachments JSON column for any remaining reference
-        with self.db.pool.connection() as conn:
-            if exclude_message_id:
-                msg_refs = conn.execute(
-                    "SELECT id FROM message WHERE attachments::text LIKE %s AND id != %s",
-                    (f'%{filepath}%', exclude_message_id)
-                ).fetchall()
-            else:
-                msg_refs = conn.execute(
-                    "SELECT id FROM message WHERE attachments::text LIKE %s",
-                    (f'%{filepath}%',)
-                ).fetchall()
-        return not msg_refs
-
 
     def onWSAuth(self,uid):
         self.sendStatusUpdates(uid)
 
 
-    def require_member(self, uid, server_id):
-        """Require that uid is a member of server_id. Returns the accessserver row."""
-        access = self.db.getFilters("accessserver", ["account", "=", uid, "and", "server", "=", server_id])
-        if not access:
-            raise HTTPError(self.response, 403, "forbidden")
-        return access[0]
-
     # ---------------------- social: blocks, friends, privacy ----------------
     # Shared, fail-closed helpers used by routes/users.py, conversations.py,
     # messaging.py and newConv to enforce the contact-privacy model.
 
-    def is_blocked(self, a, b):
-        """True if a blocked b OR b blocked a. Blocks are treated as mutual for
-        DMs and friend requests (Discord semantics): once either side blocks, neither
-        can DM nor friend-request the other until unblock."""
-        a, b = int(a), int(b)
-        if self.db.getFilters("blockship", ["blocker", "=", a, "and", "blocked", "=", b]):
-            return True
-        if self.db.getFilters("blockship", ["blocker", "=", b, "and", "blocked", "=", a]):
-            return True
-        return False
-
-    def blockers_of(self, uid):
-        """Accounts that blocked uid: they get no notification, unread marker or push
-        for uid's messages and calls (their client hides the messages too)."""
-        return {r["blocker"] for r in self.db.getFilters("blockship", ["blocked", "=", int(uid)]) or []}
-
-    def dm_peer(self, conv_id, uid):
-        """The other member of a 2-person conversation (a DM), else None (a group)."""
-        others = [m["account"] for m in self.db.getAll("accessconversation", int(conv_id), "conversation") or []
-                  if m["account"] != uid]
-        return others[0] if len(others) == 1 else None
-
-    def are_friends(self, a, b):
-        """True if a and b have an accepted friendship (either direction)."""
-        a, b = int(a), int(b)
-        if self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinprincipal", "=", a, "and", "kopinsecondaire", "=", b]):
-            return True
-        if self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinprincipal", "=", b, "and", "kopinsecondaire", "=", a]):
-            return True
-        return False
-
-    def friend_ids(self, uid):
-        """Set of account ids with an accepted friendship with uid."""
-        uid = int(uid)
-        ids = set()
-        for r in self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinprincipal", "=", uid]) or []:
-            ids.add(r["kopinsecondaire"])
-        for r in self.db.getFilters("boatakopin", ["accepted", "=", True, "and", "kopinsecondaire", "=", uid]) or []:
-            ids.add(r["kopinprincipal"])
-        return ids
-
-    def friends_of_friends(self, a, b):
-        """True if a and b share at least one accepted mutual friend."""
-        return bool(self.friend_ids(a) & self.friend_ids(b))
-
-    def shares_server(self, a, b):
-        """True if a and b are both members of at least one common server."""
-        a_servers = {r["server"] for r in self.db.getAll("accessserver", int(a), "account") or []}
-        if not a_servers:
-            return False
-        b_servers = {r["server"] for r in self.db.getAll("accessserver", int(b), "account") or []}
-        return bool(a_servers & b_servers)
-
-    def privacy_settings(self, uid):
-        """A user's contact-privacy flags, defaulting to today's permissive behaviour
-        when a column is NULL (older rows)."""
-        acc = self.db.getSomething("mycelium_account", int(uid)) or {}
-        def flag(name, default):
-            v = acc.get(name)
-            return default if v is None else bool(v)
-        return {
-            "dm_from_server_members": flag("dm_from_server_members", True),
-            "dm_message_requests": flag("dm_message_requests", False),
-            "friend_req_everyone": flag("friend_req_everyone", True),
-            "friend_req_fof": flag("friend_req_fof", True),
-            "friend_req_server": flag("friend_req_server", True),
-            "friend_req_show_messages": flag("friend_req_show_messages", True),
-        }
-
-    def can_friend_request(self, requester, target):
-        """Whether `requester` may send `target` a friend request, reading the TARGET's
-        privacy (fail-closed). Blocks are checked separately by the caller."""
-        requester, target = int(requester), int(target)
-        if self.are_friends(requester, target):
-            return False  # already friends — add_friend rejects that on its own
-        p = self.privacy_settings(target)
-        if p["friend_req_everyone"]:
-            return True
-        if p["friend_req_fof"] and self.friends_of_friends(requester, target):
-            return True
-        # Server-members requests only count when the target also accepts their DMs
-        # (mirrors Discord's coupling shown on the settings screen).
-        if p["friend_req_server"] and p["dm_from_server_members"] and self.shares_server(requester, target):
-            return True
-        return False
-
-    def dm_permission(self, initiator, target):
-        """How a DM from `initiator` to `target` is treated, reading the TARGET's privacy:
-        "ok" (deliver) or "deny". Friends and self always pass.
-        dm_message_requests isn't read yet: until the request inbox exists, holding a DM
-        would lose it (its toggle is hidden in privacy-settings.html meanwhile)."""
-        initiator, target = int(initiator), int(target)
-        if initiator == target or self.are_friends(initiator, target):
-            return "ok"
-        p = self.privacy_settings(target)
-        if not p["dm_from_server_members"]:
-            return "deny"
-        return "ok"
-
-    def require_server_perm(self, uid, server_id, action):
-        """Require that uid has the `action` permission on server_id (owner always passes)."""
-        if not self.checkAccessRights(uid, server_id, action):
-            raise HTTPError(self.response, 403, "forbidden")
-
-    def require_channel_access(self, uid, channel_id, channel_type, action="view"):
-        """Require that uid can perform `action` on a channel. Returns the channel row.
-
-        Raises 400 for an unknown channel type, 404 if the channel doesn't exist,
-        403 if the user lacks access (membership for public channels, role
-        permissions for private ones)."""
-        table = self._getChannelTable(channel_type)
-        if not table:
-            raise HTTPError(self.response, 400, "invalid channel type")
-        chan = self.db.getSomething(table, channel_id)
-        if not chan:
-            raise HTTPError(self.response, 404, "channel not found")
-        if not self.checkChannelAccess(uid, channel_id, channel_type, action):
-            raise HTTPError(self.response, 403, "forbidden")
-        return chan
 
     # --------------------------------MODERATION--------------------------------
     # Enforcement + logging helpers shared by routes/moderation.py and the
     # endpoints moderation touches (joins, send_message, reactions, vocal, delete).
 
-    def hasServerPerm(self, uid, server_id, perm):
-        """True if uid holds `perm` on server_id. server-admin (and the owner)
-        imply every moderation right — see checkAccessRights."""
-        return self.checkAccessRights(uid, server_id, perm)
-
-    def require_mod_perm(self, uid, server_id, perm):
-        """403 unless uid holds the moderation right `perm` (or server-admin) on server_id."""
-        if not self.hasServerPerm(uid, server_id, perm):
-            raise HTTPError(self.response, 403, "forbidden")
-
-    def isBannedFromServer(self, uid, server_id):
-        return bool(self.db.getFilters("server_ban", ["server", "=", server_id, "and", "account", "=", uid]))
-
-    def activeServerTimeout(self, uid, server_id):
-        """The unexpired server_timeout row for (server, uid), or None. Expired rows
-        are lazily deleted (same treatment as channel_mute.muted_until)."""
-        rows = self.db.getFilters("server_timeout", ["server", "=", server_id, "and", "account", "=", uid])
-        if not rows:
-            return None
-        row = rows[0]
-        if row["expires_at"] is not None and row["expires_at"] <= datetime.datetime.now():
-            self.db.deleteSomething("server_timeout", row["id"])
-            return None
-        return row
-
-    def enforceNotTimedOut(self, uid, server_id):
-        row = self.activeServerTimeout(uid, server_id)
-        if row:
-            raise HTTPError(self.response, 403, json.dumps({
-                "error": "timed_out",
-                "server_id": server_id,
-                "expires_at": str(row["expires_at"]) if row["expires_at"] else None,
-            }))
-
-    def logModeration(self, server_id, moderator, action, target_account=None, reason=None, metadata=None):
-        self.db.insertDict("moderation_log", {
-            "server": server_id, "moderator": moderator, "target_account": target_account,
-            "action": action, "reason": reason or None, "metadata": json.dumps(metadata or {}),
-        })
-
-    def logPlatform(self, moderator, action, target_account=None, target_server=None, reason=None, metadata=None):
-        self.db.insertDict("platform_action_log", {
-            "moderator": moderator, "action": action, "target_account": target_account,
-            "target_server": target_server, "reason": reason or None, "metadata": json.dumps(metadata or {}),
-        })
-
-    def activeSuspension(self, uid):
-        """The unexpired account_suspension row for uid, or None (expired rows lazily deleted).
-        Checked on every request (checkJwt): one lookup on a UNIQUE column, and no
-        in-process cache, which the other server processes couldn't invalidate."""
-        rows = self.db.getFilters("account_suspension", ["account", "=", uid])
-        if not rows:
-            return None
-        row = rows[0]
-        if row["expires_at"] is not None and row["expires_at"] <= datetime.datetime.now():
-            self.db.deleteSomething("account_suspension", row["id"])
-            return None
-        return row
 
     def checkJwt(self, verif=False):
         """Vesta's JWT check + the platform suspension gate: a suspended account is
@@ -975,7 +461,7 @@ class Mycelium(ForumMixin, Server):
         socket's client_id (global.state.clientID) and is left out. Without the param
         (API clients, a tab from before this): no echo, it can't be told apart. An empty
         or unknown one (a tab whose socket is down, a notification quick reply): every
-        socket of uid's gets it. Same check as routes/workspaces.py _announce_sheet."""
+        socket of uid's gets it. Same check as routes/spreadsheets.py _announce_sheet."""
         if client_id is None:
             return None
         client_id = str(client_id)
@@ -1020,171 +506,6 @@ class Mycelium(ForumMixin, Server):
             rel_path = attach.get("filepath", "") if isinstance(attach, dict) else ""
             if rel_path.endswith(".gif") and "/" not in rel_path:
                 routes.gifs.release_unused_gif(self, rel_path)
-
-    # noinspection PyPackageRequirements
-    def checkAccessRights(self, uid, server, action):
-        if not self.db.getFilters("accessserver", ["account", "=", uid, "and", "server", "=", server]):
-            return False
-
-        serverInfos = self.db.getSomething("server", server)
-        if serverInfos["owner"] == uid:
-            return True
-
-        # server-admin implies every server permission (never the op ones)
-        return permissions.implies(self.getRights(server, uid), action)
-
-    def getMemberRoles(self, serverId, uid):
-        """Role rows held by uid on serverId, highest first (lowest position)."""
-        serverRoles = {role["id"]: role for role in self.db.getAll("role", serverId, "server")}
-        attributions = self.db.getFilters("role_attribution", ["account", "=", uid, "and", "server", "=", serverId])
-        # .get: an attribution can outlive its role on a DB created before the FK (db/schema.sql)
-        roles = [serverRoles[a["role"]] for a in attributions if a["role"] in serverRoles]
-        return sorted(roles, key=lambda r: (r["position"], r["id"]))
-
-    def getRights(self, serverId, uid):
-        """Rights granted to uid on serverId: its roles' + the @everyone defaults."""
-        server = self.db.getSomething("server", serverId)
-        userRights = {right: right for right in (server or {}).get("default_permissions") or {}}
-        for role in self.getMemberRoles(serverId, uid):
-            for right in role["permissions"] or {}:
-                userRights[right] = right
-        return userRights
-
-    def memberTopPosition(self, serverId, uid):
-        """Position of uid's highest role (0 = top), or None if they hold none."""
-        roles = self.getMemberRoles(serverId, uid)
-        return roles[0]["position"] if roles else None
-
-    def outranks(self, serverId, uid, position):
-        """True if uid sits strictly above a role at `position` (None = @everyone,
-        the very bottom). The owner outranks everything."""
-        server = self.db.getSomething("server", serverId)
-        if server and server["owner"] == uid:
-            return True
-        mine = self.memberTopPosition(serverId, uid)
-        if mine is None:
-            return False
-        return position is None or mine < position
-
-    def _getChannelTable(self, channelType):
-        """Map channel type string to table name."""
-        tables = {
-            "textual": "textual_channel",
-            "conv": "textual_channel",
-            "vocal": "vocal_channel",
-            "drive": "drive_channel",
-            "note": "notes_channel",
-            "forum": "forum_channel",
-            "category": "server_cat",
-        }
-        return tables.get(channelType)
-
-    def channelContext(self, uid, serverId):
-        """What it takes to evaluate uid's rights in any channel of serverId, loaded
-        once (a listing reuses it for every channel). None if uid isn't a member."""
-        if not self.db.getFilters("accessserver", ["account", "=", uid, "and", "server", "=", serverId]):
-            return None
-        return self.channelContexts(serverId, [uid]).get(uid)
-
-    def channelContexts(self, serverId, uids):
-        """channelContext of several members at once ({uid: ctx}): the server-wide
-        rows are read once, not once per member (a broadcast to a whole server).
-        Membership is the caller's to check."""
-        server = self.db.getSomething("server", serverId)
-        if not server:
-            return {}
-        wanted = set(uids)
-        server_roles = {role["id"]: role for role in self.db.getAll("role", serverId, "server") or []}
-        held = {}
-        # .get: an attribution can outlive its role on a DB created before the FK (db/schema.sql)
-        for a in self.db.getAll("role_attribution", serverId, "server") or []:
-            if a["account"] in wanted and a["role"] in server_roles:
-                held.setdefault(a["account"], []).append(server_roles[a["role"]])
-        overwrites = {}
-        for row in self.db.getAll("channel_permission", serverId, "server") or []:
-            overwrites.setdefault((row["channel"], row["channel_type"]), []).append(row)
-        categories = {c["id"]: c for c in self.db.getAll("server_cat", serverId, "server") or []}
-        default_rights = set(server.get("default_permissions") or {})
-        contexts = {}
-        for uid in wanted:
-            roles = sorted(held.get(uid, []), key=lambda r: (r["position"], r["id"]))
-            rights = set(default_rights)
-            for role in roles:
-                rights |= set(role["permissions"] or {})
-            contexts[uid] = {"uid": uid, "is_owner": server["owner"] == uid, "rights": rights,
-                             "role_ids": {r["id"] for r in roles}, "overwrites": overwrites, "categories": categories}
-        return contexts
-
-    @staticmethod
-    def permissionLayers(chan, channelType, overwrites, categories):
-        """[(is_private, overwrites)] of a channel: its category's, then its own.
-        `overwrites` maps (id, type) -> rows, `categories` id -> server_cat row."""
-        layers = []
-        cat = categories.get(chan.get("category")) if channelType != "category" else None
-        if cat:
-            layers.append((cat.get("is_private"), overwrites.get((cat["id"], "category"), [])))
-        layers.append((chan.get("is_private"), overwrites.get((chan["id"], channelType), [])))
-        return layers
-
-    def channelRights(self, ctx, chan, channelType):
-        """Effective rights (set) of ctx's member in a channel (or category) row —
-        permissions.channel_rights over the category layer then the channel's."""
-        channelType = "textual" if channelType == "conv" else channelType
-        layers = self.permissionLayers(chan, channelType, ctx["overwrites"], ctx["categories"])
-        return permissions.channel_rights(
-            channelType, ctx["rights"], ctx["is_owner"], layers, ctx["role_ids"], ctx["uid"])
-
-    def channelMembersRights(self, chan, channelType):
-        """{account: effective rights} for every member of chan's server, batched
-        (one query per table) — for fan-out (message/typing broadcasts, mentions)."""
-        serverId = chan["server"]
-        server = self.db.getSomething("server", serverId)
-        roles = {r["id"]: r for r in self.db.getAll("role", serverId, "server") or []}
-        held = {}
-        for a in self.db.getAll("role_attribution", serverId, "server") or []:
-            if a["role"] in roles:
-                held.setdefault(a["account"], set()).add(a["role"])
-        channelType = "textual" if channelType == "conv" else channelType
-        overwrites = {}
-        for row in self.db.getAll("channel_permission", serverId, "server") or []:
-            overwrites.setdefault((row["channel"], row["channel_type"]), []).append(row)
-        categories = {c["id"]: c for c in self.db.getAll("server_cat", serverId, "server") or []}
-        layers = self.permissionLayers(chan, channelType, overwrites, categories)
-        base = set(server.get("default_permissions") or {})
-        result = {}
-        for member in self.db.getAll("accessserver", serverId, "server") or []:
-            account = member["account"]
-            role_ids = held.get(account, set())
-            rights = set(base)
-            for rid in role_ids:
-                rights |= set(roles[rid]["permissions"] or {})
-            result[account] = permissions.channel_rights(
-                channelType, rights, server["owner"] == account, layers, role_ids, account)
-        return result
-
-    def checkChannelAccess(self, uid, channelId, channelType, action="view", ctx=None):
-        """True if uid holds `action` in the channel: server rights (roles + @everyone)
-        adjusted by the channel's overwrites, private channels denying view to @everyone.
-        Owner and server-admin pass. Pass `ctx` (channelContext) when checking many channels."""
-        table = self._getChannelTable(channelType)
-        if not table:
-            return False
-        chan = self.db.getSomething(table, channelId)
-        if not chan:
-            return False
-        ctx = ctx or self.channelContext(uid, chan["server"])
-        if not ctx:
-            return False
-        action = permissions.CHANNEL_ALIASES.get(action, action)
-        return action in self.channelRights(ctx, chan, channelType)
-
-    def _getChannelType(self, channelId):
-        """Detect channel type from its ID by checking all channel tables."""
-        for ctype, table in [("textual", "textual_channel"), ("drive", "drive_channel"), ("vocal", "vocal_channel"), ("note", "notes_channel"), ("forum", "forum_channel")]:
-            chan = self.db.getSomething(table, channelId)
-            if chan:
-                return ctype, chan
-        return None, None
 
 
     def _get_sheet_col_widths(self, spreadsheet_id):
@@ -1311,6 +632,8 @@ import routes.messaging      # noqa: E402,F401
 import routes.conv_blocks    # noqa: E402,F401
 import routes.calls          # noqa: E402,F401
 import routes.workspaces     # noqa: E402,F401
+import routes.spreadsheets   # noqa: E402,F401
+import routes.note_images    # noqa: E402,F401
 import routes.drive          # noqa: E402,F401
 import routes.attachments    # noqa: E402,F401
 import routes.search         # noqa: E402,F401
@@ -1324,13 +647,7 @@ import routes.server_folders # noqa: E402,F401
 ws_handlers.HANDLERS.update(routes.notes_sync.WS_HANDLERS)
 
 
-
 # ── the worker's work (python server.py --worker, vesta/jobs.py) ──
-
-@job("push", batch=500, retries=2)
-def push_job(server, payloads):#push notifications
-    server.sendPushBatch(payloads)
-
 
 @every(10)
 async def sweep_calls(server):

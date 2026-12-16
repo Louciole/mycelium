@@ -14,6 +14,7 @@ import {closeFM} from "/static/framework/navigation.mjs";
 import {switchAccount, logoutAccount, leaveAccount} from "/static/framework/account.mjs";
 import {pruneSnapshots, saveSnapshot} from "/static/framework/persistence.mjs";
 import {nativeLogout} from "/static/capacitor-bridge.mjs";
+import {inCall} from "/static/webrtc.mjs";
 import {pruneNotesCache, saveNotes, holdNoteSends} from "/static/workspaces/noteSync.mjs";
 
 const APP = '/channels'
@@ -71,11 +72,6 @@ else window.addEventListener('load', pruneAtBoot, {once: true})
 function failureText(error, refused) {
     const offline = error instanceof TypeError || global.state.offline || navigator.onLine === false
     return offline ? _t('Pas de connexion, réessaie.') : refused
-}
-
-function inCall() {
-    const cm = global.state.callManager
-    return cm?.currentCall && (cm.callState === 'active' || cm.callState === 'calling')
 }
 
 async function switchToAccount(id) {

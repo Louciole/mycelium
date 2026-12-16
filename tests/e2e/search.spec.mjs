@@ -75,7 +75,7 @@ test.describe('Global search (Ctrl+K)', () => {
         const created = await api(page, `edit_server_channel?server_id=${serverId}&action=create&channel_type=drive`);
         const driveId = JSON.parse(created.text).channel.id;
         await api(page, `create_drive_folder?drive_id=${driveId}&foldername=racine${ts}`);
-        const folders = JSON.parse((await api(page, `get_drive_folders?drive_id=${driveId}`, { method: 'GET' })).text);
+        const folders = JSON.parse((await api(page, `list_drive?drive_id=${driveId}`, { method: 'GET' })).text).folders;
         const rootId = folders.find(f => f.foldername === `racine${ts}`).id;
         await api(page, `create_drive_folder?drive_id=${driveId}&foldername=feuille${ts}&parent_folder=${rootId}`);
 

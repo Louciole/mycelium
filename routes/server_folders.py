@@ -14,6 +14,7 @@ import re
 from vesta import Server, HTTPError
 from routes.servers import _parse_place
 from message_helpers import member_channel_level
+from params import int_param
 
 MAX_FOLDER_NAME = 44
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -29,17 +30,11 @@ def _query(self, sql, params, fetch=None):
         return cur.rowcount
 
 
-def _int(self, value, name):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise HTTPError(self.response, 400, f"{name} must be an integer")
-
 
 def _folder(self, uid, folder_id):
     """uid's folder `folder_id`, or 404 (someone else's folder is not told apart)."""
     row = _query(self, "SELECT * FROM server_folder WHERE id = %s AND account = %s",
-                 (_int(self, folder_id, "folder_id"), uid), "one")
+                 (int_param(self, folder_id, "folder_id"), uid), "one")
     if not row:
         raise HTTPError(self.response, 404, "Not Found")
     return row
@@ -78,7 +73,7 @@ def move_server(self, server_id, place, folder=None, client_id=None):
     """Put one of uid's servers at `place` in `folder` (empty: the top level). One UPDATE;
     leaving a folder of two dissolves it (trigger)."""
     uid = self.getUser()
-    server_id = _int(self, server_id, "server_id")
+    server_id = int_param(self, server_id, "server_id")
     self.require_member(uid, server_id)
     place = _parse_place(self, place)
     folder_id = _folder(self, uid, folder)["id"] if folder not in (None, "", "null") else None
@@ -93,7 +88,7 @@ def create_server_folder(self, target_id, server_id, client_id=None):
     """Drop server `server_id` on server `target_id` (top level): a folder takes the
     target's place, the target first in it, the dragged server second. One transaction."""
     uid = self.getUser()
-    target_id, server_id = _int(self, target_id, "target_id"), _int(self, server_id, "server_id")
+    target_id, server_id = int_param(self, target_id, "target_id"), int_param(self, server_id, "server_id")
     if target_id == server_id:
         raise HTTPError(self.response, 400, "a folder needs two servers")
     target = self.require_member(uid, target_id)

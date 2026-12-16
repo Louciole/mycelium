@@ -34,6 +34,7 @@ from vesta import Server, HTTPError
 from vesta.http.response import Response
 
 from message_helpers import _lookupMessagePlace, notifyPlaceMembers, insert_message
+from params import is_int
 
 MAX_ITEMS = 300
 MAX_SETTINGS_BYTES = 16_000
@@ -47,9 +48,6 @@ _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
 
 # ── Input ──────────────────────────────────────────────────────────────────────
-
-def _is_int(value):
-    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _json_object(self, value, max_bytes, field):
@@ -88,7 +86,7 @@ def _expect(self, row, expected):
 def _sheet_spec(self, spec):
     """rows, cols and [(col, row, value, bg)] of a new sheet: what its template filled in."""
     rows, cols, cells = spec.get("rows", 5), spec.get("cols", 3), spec.get("cells") or []
-    if not (_is_int(rows) and _is_int(cols) and 1 <= rows <= MAX_SHEET_ROWS and 1 <= cols <= MAX_SHEET_COLS):
+    if not (is_int(rows) and is_int(cols) and 1 <= rows <= MAX_SHEET_ROWS and 1 <= cols <= MAX_SHEET_COLS):
         raise HTTPError(self.response, 400, "Invalid sheet size")
     if not isinstance(cells, list) or len(cells) > rows * cols:
         raise HTTPError(self.response, 400, "Invalid cells")
@@ -97,7 +95,7 @@ def _sheet_spec(self, spec):
         if not isinstance(cell, dict):
             raise HTTPError(self.response, 400, "Invalid cells")
         col, row, value, bg = cell.get("col"), cell.get("row"), cell.get("value", ""), cell.get("bg")
-        if not (_is_int(col) and _is_int(row) and 0 <= col < cols and 1 <= row <= rows) or (col, row) in seen:
+        if not (is_int(col) and is_int(row) and 0 <= col < cols and 1 <= row <= rows) or (col, row) in seen:
             raise HTTPError(self.response, 400, "Invalid cells")
         if not isinstance(value, str) or len(value) > MAX_CELL_CHARS:
             raise HTTPError(self.response, 400, "Invalid cells")

@@ -197,20 +197,6 @@ def mark_conv_read(self, conv_id, client_id=None):
 
 
 @Server.expose
-def consult_notifs(self, notif_id):
-    """Legacy (app bundles from before mark_conv_read): clear one of the caller's bubbles by row id."""
-    uid = self.getUser()
-    with self.db.pool.connection() as conn:
-        row = conn.execute("DELETE FROM offline_notifs WHERE id = %s AND account = %s RETURNING conversation",
-                           (int(notif_id), uid)).fetchone()
-    if not row:
-        raise HTTPError(self.response, 403, "forbidden")
-    self.notifyOwnDevices(uid, {"type": "conv_read", "content": {"conversation": row["conversation"]}}, "")
-    self.sendReadPush(uid, row["conversation"])
-    return json.dumps({"ok": True})
-
-
-@Server.expose
 def edit_message(self, message_id, content, client_id=None):
     uid = self.getUser()
 

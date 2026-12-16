@@ -1,6 +1,7 @@
 import global from "../framework/global.mjs";
 import {xhr} from "../framework/templating.mjs";
-import {displayNotif, postWS, placeOnScreen, playNotifSound} from "../main.mjs";
+import {postWS} from "../main.mjs";
+import {displayNotif, placeOnScreen, playNotifSound} from "../conv-notifs.mjs";
 import {setElement, pushElement, deleteElement, addElement} from "../framework/vesta.mjs";
 import {handleMessageGroup, bumpConvActivity, isBlockedUser} from "../crud.mjs";
 import { notifyMessage, setBadge, callStarted, callEnded, isNative, pushActive } from "../capacitor-bridge.mjs";

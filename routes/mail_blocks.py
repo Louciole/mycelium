@@ -12,7 +12,6 @@ sending = send-mail in that channel (server-wide, or a channel overwrite), not t
 Every mail gets an unsubscribe link (and RFC 8058 headers, mail_worker.py); addresses
 that used it are skipped.
 """
-import datetime
 import html
 import json
 import os
@@ -23,7 +22,8 @@ from vesta import Server, HTTPError
 import mailer
 import mail_worker
 from constants import PATH
-from routes.mail import _start, _int, _text, _public as _public_identity
+from params import int_param
+from routes.mail import _start, _text
 from routes.workspaces import require_note_edit
 
 MAX_RECIPIENTS = 2000
@@ -99,7 +99,7 @@ def _campaign_summary(self, campaign, failures=20):
 def get_note_mail(self, channel, block_uuid):
     """The block, the server's verified addresses, what the user may do, its last sends."""
     uid = self.getUser()
-    chan = self.require_channel_access(uid, _int(self, channel), "note", "view")
+    chan = self.require_channel_access(uid, int_param(self, channel), "note", "view")
     row = _mail_row(self, chan["id"], block_uuid)
     identities = [i for i in self.db.getFilters("mail_identity", ["server", "=", chan["server"]]) or []
                   if i["verified_at"] is not None]
@@ -128,7 +128,7 @@ def save_note_mail(self, channel, block_uuid, identity=None, recipients=None, su
         if identity == 0:
             changes["identity"] = None
         else:
-            found = self.db.getSomething("mail_identity", _int(self, identity))
+            found = self.db.getSomething("mail_identity", int_param(self, identity))
             if not found or found["server"] != chan["server"]:
                 raise HTTPError(self.response, 400, "invalid")
             changes["identity"] = found["id"]
@@ -237,10 +237,10 @@ def send_note_mail(self, channel, block_uuid, version, mails, test=False):
     """Queue the mails the browser rendered (mails: [{to, row_id, subject, body}]), as the
     block's `version` says them. test: the first one, to the sender's own address, now."""
     uid = self.getUser()
-    chan = self.require_channel_access(uid, _int(self, channel), "note", "send-mail")
+    chan = self.require_channel_access(uid, int_param(self, channel), "note", "send-mail")
     self.enforceNotTimedOut(uid, chan["server"])
     row = _mail_row(self, chan["id"], block_uuid)
-    if _int(self, version) != row["version"]:
+    if int_param(self, version) != row["version"]:
         raise HTTPError(self.response, 400, "changed")
     identity = self.db.getSomething("mail_identity", row["identity"]) if row["identity"] else None
     if not identity or identity["server"] != chan["server"] or identity["verified_at"] is None:
@@ -302,7 +302,7 @@ def send_note_mail(self, channel, block_uuid, version, mails, test=False):
 
 
 def _campaign_of(self, uid, campaign_id, right):
-    campaign = self.db.getSomething("mail_campaign", _int(self, campaign_id))
+    campaign = self.db.getSomething("mail_campaign", int_param(self, campaign_id))
     mail = self.db.getSomething("note_mail", campaign["mail_id"]) if campaign else None
     if not mail:
         raise HTTPError(self.response, 404, "not found")

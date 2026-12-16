@@ -93,7 +93,8 @@ async function toggleChannelPrivacy(page, channelId, channelType) {
 }
 
 async function addRoleToChannel(page, channelId, channelType, roleId) {
-    return apiPost(page, `/edit_channel_permissions?channelId=${channelId}&channelType=${channelType}&action=addRole&roleId=${roleId}`);
+    const allow = encodeURIComponent(JSON.stringify(['view-channels', 'send-messages']));
+    return apiPost(page, `/edit_channel_permissions?channelId=${channelId}&channelType=${channelType}&action=set&roleId=${roleId}&allow=${allow}`);
 }
 
 async function getChannelPermissions(page, channelId, channelType) {

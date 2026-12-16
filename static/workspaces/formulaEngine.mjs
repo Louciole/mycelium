@@ -880,14 +880,6 @@ function closingBraces(text, from, quotes) {
 
 // ─── High-level API ───────────────────────────────────────────────────
 
-/** "=SUM(A1:A3)" → "{{SUM(A1:A3)}}". */
-export function formulaToBrace(formula) {
-    if (!formula || typeof formula !== 'string') return formula
-    const trimmed = formula.trim()
-    if (!trimmed.startsWith('=')) return formula
-    return '{{' + trimmed.slice(1) + '}}'
-}
-
 function evaluateSource(src, ctx) {
     if (!src.trim()) return ''
     const ast = parseCached(src)

@@ -221,7 +221,7 @@ def test_drive_folder_with_path():
         r = owner.post(f'{TEST_SERVER_URL}/create_drive_folder',
                        params={'drive_id': drive, 'foldername': f"racine{ts}"})
         assert r.status_code == 200, f"create root folder failed: {r.text}"
-        folders = owner.get(f'{TEST_SERVER_URL}/get_drive_folders', params={'drive_id': drive}).json()
+        folders = owner.get(f'{TEST_SERVER_URL}/list_drive', params={'drive_id': drive}).json()['folders']
         root = next(f for f in folders if f['foldername'] == f"racine{ts}")
 
         r = owner.post(f'{TEST_SERVER_URL}/create_drive_folder',

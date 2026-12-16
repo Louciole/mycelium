@@ -4,6 +4,7 @@ import {updateElement} from "../framework/vesta.mjs";
 import {xhr} from "../framework/templating.mjs";
 import {lookFor} from "../crud.mjs";
 import {channelRoute} from "../routes.mjs";
+import {showToast} from "../dialogs.mjs";
 import {DRIVE_KINDS, canManageDriveItem, canUploadToDrive, driveFileKind, driveItemAuthor, driveItemDate, driveItemName, driveName, findDriveItem, getFileExtension, getFilePreviewType} from "./drive-files.mjs";
 import {closeDriveViewer, editInPhoton, isPhotonEditable, openDriveFile, openDriveViewer} from "./drive-viewer.mjs";
 import {closeDriveMoveDialog, openDriveMoveDialog} from "./drive-move.mjs";
@@ -506,8 +507,6 @@ function openDriveItemMenu(event, type, id) {
     openDriveMenu(event, driveItemActions(type, id))
 }
 window.openDriveItemMenu = openDriveItemMenu
-// Older templates (mobile bundle) call this name.
-window.openDriveContextMenu = openDriveItemMenu
 
 function driveNewItems() {
     return [
@@ -690,10 +689,6 @@ async function deleteDriveItems(items) {
 }
 window.deleteDriveItems = deleteDriveItems
 
-// Kept for older templates (mobile bundle).
-window.deleteDriveFile = (id) => deleteDriveItems([{type: 'file', id}])
-window.deleteDriveFolder = (id) => deleteDriveItems([{type: 'folder', id}])
-
 function downloadDriveSelection() {
     for (const s of global.driveSelection) {
         if (s.type === 'file') downloadDriveFile(s.id)
@@ -713,7 +708,7 @@ window.driveLinkToken = driveLinkToken
 
 function copyDriveLinks(items) {
     const text = items.map(driveLinkToken).join(' ')
-    const done = () => driveToast(items.length > 1 ? _t('Links copied') : _t('Link copied'))
+    const done = () => showToast(items.length > 1 ? _t('Links copied') : _t('Link copied'))
     if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopyText(text, done))
     } else {
@@ -729,16 +724,6 @@ function fallbackCopyText(text, done) {
     area.select()
     try { document.execCommand('copy'); done() } catch (e) {}
     area.remove()
-}
-
-function driveToast(message) {
-    document.querySelector('.drive-toast')?.remove()
-    const toast = document.createElement('div')
-    toast.className = 'drive-toast'
-    toast.setAttribute('role', 'status')
-    toast.textContent = message
-    document.body.appendChild(toast)
-    setTimeout(() => toast.remove(), 2000)
 }
 
 // ── Keyboard ──────────────────────────────────────────────────────────────────

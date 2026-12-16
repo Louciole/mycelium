@@ -15,9 +15,13 @@
  * the queue is empty. While a dialog is open, keydowns don't reach the page's own
  * shortcuts (Ctrl+K, the drive's Delete/Enter…).
  *
+ * showToast(text): a short status line at the bottom of the screen for 2 s (templates/toast.html,
+ * its slot is in serverSelector.html).
+ *
  * Selectors (tests): #ui-dialog (role=dialog|alertdialog, data-kind=alert|confirm|prompt),
  * .ui-dialog-message, .ui-dialog-input, .ui-dialog-confirm, .ui-dialog-cancel.
  */
+import {setElement} from "./framework/vesta.mjs"
 
 const queue = []
 let current = null          // {kind, message, opts, resolve}
@@ -159,3 +163,14 @@ function onKeydown(event){
         focusables[next]?.focus()
     }
 }
+
+
+// ── Toast ───────────────────────────────────────────────────────────────────────
+
+let toastTimer
+export function showToast(text) {
+    setElement("global.state.toast", text)
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => setElement("global.state.toast", null), 2000)
+}
+window.showToast = showToast

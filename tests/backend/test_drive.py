@@ -153,10 +153,8 @@ def test_foreign_folder_rejected():
     _upload(owner, private, "secret.txt", "classified", secret)
 
     assert _list(member, private).status_code == 403, "private drive must be refused"
-    for endpoint, param in (('list_drive', 'folder_id'), ('get_drive_files', 'parent_folder'),
-                            ('get_drive_folders', 'parent_folder')):
-        r = member.get(f'{TEST_SERVER_URL}/{endpoint}', params={'drive_id': public, param: secret})
-        assert r.status_code == 404, f"{endpoint} leaked a foreign folder: {r.status_code} {r.text}"
+    r = member.get(f'{TEST_SERVER_URL}/list_drive', params={'drive_id': public, 'folder_id': secret})
+    assert r.status_code == 404, f"list_drive leaked a foreign folder: {r.status_code} {r.text}"
     return ("Foreign folders rejected", True)
 
 

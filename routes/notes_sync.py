@@ -23,7 +23,7 @@ operations, gives them their order (``seq``) in the database, stores them and re
 Live cursors (``note_presence``) go straight to this process's sockets, and to the others
 through NOTIFY, gathered (``_notify_presence``); nothing about them is stored.
 
-Spreadsheets keep their content in their own tables (routes/workspaces.py, not the CRDT): each
+Spreadsheets keep their content in their own tables (routes/spreadsheets.py, not the CRDT): each
 saved change is announced with ``pg_notify('note_sheet')`` (``notify_sheet``) and relayed to the
 note's room in that order (``_relay_sheet``). Nothing replays them: a socket joining the room
 (opening the note, reconnecting) is told to read the note's sheets again once it is in, and so
@@ -41,9 +41,11 @@ from vesta import Server, HTTPError
 from vesta.http.response import Response
 
 from routes.note_compaction import compact, utf16_len
+from params import json_param, is_int, is_number
 from routes.workspaces import (_UUID_RE, _BLOCK_TYPE_RE, _clean_block_fields, _check_parent_block,
-                               _load_json_dict, _is_int, _is_number, ensure_block_resources, RESOURCE_BLOCKS,
-                               require_note_edit, sweep_note_images, LIST_TYPES, MAX_INDENT)
+                               ensure_block_resources, RESOURCE_BLOCKS,
+                               require_note_edit, LIST_TYPES, MAX_INDENT)
+from routes.note_images import sweep_note_images
 
 SERVER_CLIENT = 0          # the server's own operations (first import of a note, legacy save_block)
 MAX_CLIENT_ID = 2 ** 53 - 1
@@ -100,7 +102,7 @@ def _is_key(value):
 
 def _is_id(value):
     return (isinstance(value, list) and len(value) == 2
-            and _is_int(value[0], 0, MAX_CLIENT_ID) and _is_int(value[1], 1, MAX_CLIENT_ID))
+            and is_int(value[0], 0, MAX_CLIENT_ID) and is_int(value[1], 1, MAX_CLIENT_ID))
 
 
 # Block fields in the CRDT (static/crdt/doc.mjs BLOCK_FIELDS) and their values
@@ -109,16 +111,16 @@ _OP_FIELDS = {
     "position": _is_key,
     "sub_position": _is_key,
     "row_group": lambda v: v is None or (isinstance(v, str) and bool(_UUID_RE.match(v))),
-    "column_index": lambda v: _is_int(v, 0, 1000),
-    "indent": lambda v: _is_int(v, 0, MAX_INDENT),
+    "column_index": lambda v: is_int(v, 0, 1000),
+    "indent": lambda v: is_int(v, 0, MAX_INDENT),
     "deleted": lambda v: isinstance(v, bool),
 }
 
 
 def _clean_op(op, client):
     """The stored form of a client operation (known keys only), or None if it is invalid."""
-    if (not isinstance(op, dict) or not _is_int(op.get("c"), 1, MAX_CLIENT_ID) or op["c"] != client
-            or not _is_int(op.get("k"), 1, MAX_CLIENT_ID)):
+    if (not isinstance(op, dict) or not is_int(op.get("c"), 1, MAX_CLIENT_ID) or op["c"] != client
+            or not is_int(op.get("k"), 1, MAX_CLIENT_ID)):
         return None
     obj = op.get("o")
     if not isinstance(obj, str) or not _UUID_RE.match(obj):
@@ -141,8 +143,8 @@ def _clean_op(op, client):
         if not isinstance(ranges, list) or not 0 < len(ranges) <= MAX_RANGES:
             return None
         for r in ranges:
-            if (not isinstance(r, list) or len(r) != 3 or not _is_int(r[0], 0, MAX_CLIENT_ID)
-                    or not _is_int(r[1], 1, MAX_CLIENT_ID) or not _is_int(r[2], r[1], MAX_CLIENT_ID)):
+            if (not isinstance(r, list) or len(r) != 3 or not is_int(r[0], 0, MAX_CLIENT_ID)
+                    or not is_int(r[1], 1, MAX_CLIENT_ID) or not is_int(r[2], r[1], MAX_CLIENT_ID)):
                 return None
         if _span(ranges) > MAX_DELETE_SPAN:
             return None
@@ -163,8 +165,8 @@ def _cost(op):
         return len(op["x"])
     if isinstance(op, dict) and op.get("t") == "del" and isinstance(op.get("r"), list):
         return 1 + sum(r[2] - r[1] + 1 for r in op["r"]
-                       if isinstance(r, list) and len(r) == 3 and _is_int(r[1], 1, MAX_CLIENT_ID)
-                       and _is_int(r[2], r[1], MAX_CLIENT_ID))
+                       if isinstance(r, list) and len(r) == 3 and is_int(r[1], 1, MAX_CLIENT_ID)
+                       and is_int(r[2], r[1], MAX_CLIENT_ID))
     return 1
 
 
@@ -371,7 +373,7 @@ def note_push(self, channel, client, ops, account=None):
         raise HTTPError(self.response, 409, "another account")
     chan = require_note_edit(self, uid, channel)
     channel = int(chan["id"])
-    if (not _is_int(client, 1, MAX_CLIENT_ID) or not isinstance(ops, list) or len(ops) > MAX_BATCH
+    if (not is_int(client, 1, MAX_CLIENT_ID) or not isinstance(ops, list) or len(ops) > MAX_BATCH
             or sum(_cost(op) for op in ops) > MAX_BATCH_COST):
         raise HTTPError(self.response, 400)
 
@@ -387,7 +389,7 @@ def note_push(self, channel, client, ops, account=None):
         for raw in ops:
             op = _clean_op(raw, client)
             if op is None:
-                if isinstance(raw, dict) and _is_int(raw.get("k"), 1, MAX_CLIENT_ID):
+                if isinstance(raw, dict) and is_int(raw.get("k"), 1, MAX_CLIENT_ID):
                     rejected.append(raw["k"])
             elif op["k"] <= stored_max:
                 again.append(op["k"])
@@ -448,18 +450,18 @@ def note_push(self, channel, client, ops, account=None):
 
 _PROJECTION_FIELDS = {
     "type": lambda v: isinstance(v, str) and bool(_BLOCK_TYPE_RE.match(v)),
-    "position": _is_number,
+    "position": is_number,
     "pos_key": _is_key,
     "row_group": lambda v: v is None or (isinstance(v, str) and bool(_UUID_RE.match(v))),
-    "column_index": lambda v: _is_int(v, 0, 1000),
-    "sub_position": _is_number,
+    "column_index": lambda v: is_int(v, 0, 1000),
+    "sub_position": is_number,
     "sub_key": _is_key,
     "content": lambda v: _is_text(v, MAX_CONTENT),
     "deleted": lambda v: isinstance(v, bool),
 }
 # Written when sent (a client older than the field doesn't send it)
 _PROJECTION_OPTIONAL = {
-    "indent": lambda v: _is_int(v, 0, MAX_INDENT),
+    "indent": lambda v: is_int(v, 0, MAX_INDENT),
 }
 
 
@@ -472,7 +474,7 @@ def note_project(self, channel, seq, blocks):
     uid = self.getUser()
     chan = require_note_edit(self, uid, channel)
     channel = int(chan["id"])
-    if not _is_int(seq, 1, 2 ** 62) or not isinstance(blocks, list) or len(blocks) > MAX_BATCH:
+    if not is_int(seq, 1, 2 ** 62) or not isinstance(blocks, list) or len(blocks) > MAX_BATCH:
         raise HTTPError(self.response, 400)
     for block in blocks:
         if (not isinstance(block, dict) or not isinstance(block.get("uuid"), str) or not _UUID_RE.match(block["uuid"])
@@ -542,7 +544,7 @@ def save_block(self, channel, block, op="edit", client_id=None):
     uid = self.getUser()
     chan = require_note_edit(self, uid, channel)
     channel = int(chan["id"])
-    block = _load_json_dict(self, block)
+    block = json_param(self, block)
     if op not in ("create", "edit", "delete") or (block.get("content") and not _is_text(block["content"], MAX_CONTENT)):
         raise HTTPError(self.response, 400)
 
@@ -820,12 +822,12 @@ async def ws_note_join(self, websocket, data):
     starting after `after` (what this tab already has)."""
     uid = _socket_user(self, websocket, data)
     channel = data.get("channel")
-    if uid is None or not _is_int(channel, 1, 2 ** 31):
+    if uid is None or not is_int(channel, 1, 2 ** 31):
         return
     if not self.checkChannelAccess(uid, channel, "note", "view"):
         await _send(websocket, {"type": "note_error", "channel": channel, "error": "forbidden"})
         return
-    after = data.get("after") if _is_int(data.get("after"), 0, 2 ** 62) else 0
+    after = data.get("after") if is_int(data.get("after"), 0, 2 ** 62) else 0
     # Far behind: only the last operations come over the WS; the client sees the gap and
     # fetches the rest from note_sync (HTTP), instead of the whole log through this loop
     after = max(after, _head_seq(self, channel) - MAX_WS_CATCHUP)

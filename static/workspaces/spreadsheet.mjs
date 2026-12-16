@@ -174,7 +174,7 @@ export function shiftColumnWidthsMap(widths, insertCol, deleteCol, nextCols, def
 /**
  * What a structure operation of the cell menu does at `at` ({col, row}):
  * {insertCol, insertRow, deleteCol, deleteRow} (null: not that one), null for an unknown op.
- * The same as save_spreadsheet_structure (routes/workspaces.py).
+ * The same as save_spreadsheet_structure (routes/spreadsheets.py).
  */
 export function structureShift(op, at) {
     const shift = {insertCol: null, insertRow: null, deleteCol: null, deleteRow: null}
@@ -313,7 +313,7 @@ export class SpreadsheetView {
     //
     // A sheet of a notes channel is not in the note's CRDT: its content stays in its own tables,
     // and every change saved there is announced to the note's viewers (note_sheet, this tab's
-    // own included), in the order the server read them (routes/workspaces.py _announce_sheet).
+    // own included), in the order the server read them (routes/spreadsheets.py _announce_sheet).
     // Applied in that order they leave every tab on what is stored. A tab with requests on
     // their way doesn't apply what others did (it may be older than its own edits): it reads
     // the sheet again once they are all answered.

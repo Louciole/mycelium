@@ -325,7 +325,7 @@ function formatRate(bytesPerSecond) {
     return `${(bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s`
 }
 
-function formatDuration(seconds) {
+function formatTimeLeft(seconds) {
     if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`
     if (seconds < 3600) return `${Math.round(seconds / 60)} min`
     return `${Math.floor(seconds / 3600)} h ${String(Math.round(seconds % 3600 / 60)).padStart(2, '0')}`
@@ -341,7 +341,7 @@ function uploadStatus(item) {
     }
     if (item.retrying) return _t('Connection lost, retrying…')
     let text = `${formatFileSize(item.sent)} / ${formatFileSize(item.size)}`
-    if (item.speed > 0) text += ` · ${formatRate(item.speed)} · ${_t('{t} left').replace('{t}', formatDuration((item.size - item.sent) / item.speed))}`
+    if (item.speed > 0) text += ` · ${formatRate(item.speed)} · ${_t('{t} left').replace('{t}', formatTimeLeft((item.size - item.sent) / item.speed))}`
     return text
 }
 

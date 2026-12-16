@@ -4,10 +4,13 @@ import {} from "/static/dialogs.mjs"; // uiAlert / uiConfirm / uiPrompt (in-app 
 import {initNavigation, printWatermark, goTo} from "/static/framework/navigation.mjs"
 import {handleHashRoute} from "/static/navigation.mjs"
 import {initWebSockets} from "./framework/websockets.mjs";
-import {loadServers, loadUser, loadConvs, loadUsers, refreshUsers, handleMessageGroup, sendTyping, lookFor, orderServDirs, bumpConvActivity, bootServers, bootConvs} from "/static/crud.mjs"
+import {loadServers, loadUser, loadConvs, loadUsers, refreshUsers, orderServDirs, bootServers, bootConvs} from "/static/crud.mjs"
 import global from "/static/framework/global.mjs"
+import {} from "/static/message-attachments.mjs"; // Composer attachments (drop, paste, previews, 413)
+import {} from "/static/image-upload.mjs"; // Profile/banner/server pictures, custom emojis
+import {} from "/static/account-settings.mjs"; // Username, status, privacy, API keys, e-mails
+import {} from "/static/server-settings.mjs"; // Server creation, channels, categories, community settings
 import {MDToHTML} from "/static/markdown/utils.mjs"; // DO NOT REMOVE
-import {} from "/static/admin.mjs"; // DO NOT REMOVE
 import {} from "/static/access.mjs"; // DO NOT REMOVE
 import {} from "/static/avatar.mjs"; // DO NOT REMOVE
 // Before the boot below: profile-info.html (mounted once at startup) calls getFactionBadgeHtml.
@@ -17,8 +20,7 @@ import {} from "/static/misc.mjs";
 import {} from "/static/imageEditor.mjs"; // Image crop/resize editor
 import {} from "/static/search.mjs"; // Ctrl+K global search palette
 import { initDrag } from "./drag.mjs";
-import emojis from "/static/emojis.mjs";
-import {addElement, deleteElement, pushElement, setElement, updateElement} from "/static/framework/vesta.mjs";
+import {setElement} from "/static/framework/vesta.mjs";
 import {xhr, escapeHTML, loadTemplates} from "./framework/templating.mjs";
 import {initTranslations} from "./translations/translation.mjs";
 import {initConnectivity} from "/static/framework/connectivity.mjs";
@@ -31,7 +33,11 @@ import {} from "/static/mentions.mjs"; // Mention autocomplete system
 import {} from "/static/poll.mjs"; // Poll creation and voting
 import {} from "/static/conv-blocks.mjs"; // Conversation block insertion
 import {} from "/static/gifs.mjs"; // GIF library: the GIF board of the composer
-import {resolveSlashCommand, showSlashError, closeSlashMenu} from "/static/slash-commands.mjs"; // "/" commands in the composer
+import {} from "/static/slash-commands.mjs"; // "/" commands in the composer
+import {loadEmojis, renderEmoji} from "/static/search-items.mjs"; // Emojis and friends the pickers and autocomplete search
+import {} from "/static/emoji-reactions.mjs"; // Emoji boards and message reactions
+import {} from "/static/message-send.mjs"; // Sending a message (optimistic, retry), new messages pill
+import {markConvRead} from "/static/conv-notifs.mjs"; // In-app notifs and the DM bubbles
 import {} from "/static/system-messages.mjs"; // System notices (dice rolls…) in conversations
 import {} from "/static/forum.mjs"; // Forum channels: posts, tags, layouts
 import {} from "/static/moderation.mjs"; // Kick/ban/timeout, reports, Moderation tab, op panel
@@ -43,12 +49,11 @@ import {} from "/static/rail.mjs"; // Server rail: order, folders, the folder me
 import {} from "/static/rail-drag.mjs"; // Server rail drag & drop (pointer events: mouse and touch)
 import {} from "/static/accounts.mjs"; // Profile menu › Switch Accounts (several accounts on one device)
 // Capacitor bridge — only activates when running inside a native shell
-import { hideSplash, registerPushNotifications, appEventsReady, isNative, pushActive } from "/static/capacitor-bridge.mjs";
+import { hideSplash, registerPushNotifications, appEventsReady } from "/static/capacitor-bridge.mjs";
 import {initUpdates} from "/static/sw-update.mjs"; // "Une nouvelle version est disponible" toast (service worker updates)
 
 
 global.state.currentTab = document.getElementById("logo")
-const notifElt = document.getElementById("notif")
 global.state.pendingConvMembers = {}
 global.state.customEmojiCache = {} // keyed by emoji_id → {id, name, file}
 global.state._customEmojiLoading = new Set() // prevents duplicate in-flight requests
@@ -197,30 +202,12 @@ export function postWS(){
         if (callId && window.joinCall) window.joinCall(callId, callType === 'video');
     });
 
-    window.addEventListener('cap:declineCall', () => {
-        const ringtone = document.getElementById('call-ringtone');
-        if (ringtone) { ringtone.pause(); ringtone.currentTime = 0; }
-        const notif = document.querySelector('.incoming-call-notification');
-        if (notif) notif.remove();
-    });
+    window.addEventListener('cap:declineCall', (e) => window.declineCallSection?.(e.detail?.callId));
 
     // Taps/actions that came before these listeners (cold start from a notification)
     appEventsReady();
 }
 
-const CUSTOM_EMOJIS = {
-    'bzh': '/static/images/bzh.png',
-    ':bzh:': '<img class="custom-emoji" src="/static/images/bzh.png" alt=":bzh:">'
-}
-window.CUSTOM_EMOJIS = CUSTOM_EMOJIS
-
-function renderEmoji(text) {
-    for (const [code, html] of Object.entries(CUSTOM_EMOJIS)) {
-        text = text.split(code).join(html)
-    }
-    return text
-}
-window.renderEmoji = renderEmoji
 
 function statusText(){
     if(global.user?.status?.text){
@@ -241,7 +228,7 @@ function statusText(){
 }
 window.statusText = statusText
 
-function getSlug(name){
+export function getSlug(name){
     // Skip empty words (double spaces) so they don't yield "undefined"
     const words = name.split(' ').filter(Boolean)
     let i = 0
@@ -320,161 +307,6 @@ async function downloadAttachment(url, filename, event) {
 window.downloadAttachment = downloadAttachment
 
 /** Item data for emoji-item.html — `ref` is what a reaction stores, `text` what an input receives. */
-function stdEmojiItem(emoji) {
-    return emoji.img
-        ? {ref: `standard:${emoji.char}`, text: emoji.char, name: emoji.name, img: emoji.img}
-        : {ref: emoji.char, text: emoji.char, name: emoji.name}
-}
-
-function serverEmojiItem(serverId, e) {
-    return {ref: `custom:${serverId}:${e.id}`, text: `:${e.name}:`, name: e.name, img: attachmentUrl(e.file), server: true}
-}
-window.serverEmojiItem = serverEmojiItem
-
-function loadEmojis(){
-    global.state.emojis = []
-    global.state.allEmojis = [] // Flat list for search
-
-    // Rendered once: every board (input, reaction, status…) shares the same markup,
-    // pickEmoji() reads the destination from the board's data-target.
-    for (let category of emojis) {
-        global.state.emojis.push({name: category.name, icon: category.icon, content: fillWith('emoji-item', category.content.map(stdEmojiItem))})
-        for (let emoji of category.content) global.state.allEmojis.push(emoji)
-    }
-}
-
-/**
- * Fuzzy search score - higher is better match
- * @param {string} query - Search query
- * @param {string} text - Text to search in
- * @returns {number} Score (0 = no match, higher = better)
- */
-function fuzzyScore(query, text) {
-    query = query.toLowerCase()
-    text = text.toLowerCase()
-
-    // Exact match gets highest score
-    if (text === query) return 1000
-
-    // Starts with query gets high score
-    if (text.startsWith(query)) return 500 + (query.length / text.length) * 100
-
-    // Contains query as substring
-    if (text.includes(query)) return 200 + (query.length / text.length) * 100
-
-    // Fuzzy character matching
-    let score = 0
-    let queryIndex = 0
-    let consecutiveBonus = 0
-
-    for (let i = 0; i < text.length && queryIndex < query.length; i++) {
-        if (text[i] === query[queryIndex]) {
-            score += 10 + consecutiveBonus
-            consecutiveBonus += 5 // Reward consecutive matches
-            queryIndex++
-        } else {
-            consecutiveBonus = 0
-        }
-    }
-
-    // Only return score if all query characters were found
-    return queryIndex === query.length ? score : 0
-}
-window.fuzzyScore = fuzzyScore // shared with the Ctrl+K palette (search.mjs)
-/**
- * Search emojis and update the emoji board
- * @param {Event} event - Input event
- */
-function searchEmojis(event) {
-    const query = event.target.value.trim()
-    const emojiBoard = event.target.closest('.emoji-board')
-    const scrollable = emojiBoard.querySelector('.selector .scrollable')
-    // A status only shows standard emojis (renderEmoji can't draw a server's ones)
-    const withServerEmojis = emojiBoard.dataset.target !== 'status'
-
-    if (!query) {
-        scrollable.innerHTML = fillWith('emoji-cat', global.state.emojis)
-            + (withServerEmojis ? fillWith('emoji-server-cat', emojiServers()) : '')
-        return
-    }
-
-    const results = global.state.allEmojis
-        .map(emoji => ({emoji, score: fuzzyScore(query, emoji.name)}))
-        .filter(r => r.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 50)
-        .map(r => stdEmojiItem(r.emoji))
-
-    const customResults = []
-    if (withServerEmojis) {
-        for (const server of emojiServers()) {
-            for (const e of server.customEmojis) {
-                const score = fuzzyScore(query, e.name)
-                if (score > 0) customResults.push({score, item: serverEmojiItem(server.id, e)})
-            }
-        }
-        customResults.sort((a, b) => b.score - a.score)
-    }
-
-    if (results.length === 0 && customResults.length === 0) {
-        scrollable.innerHTML = `<div class="no-results">${_t('Aucun émoji trouvé')}</div>`
-        return
-    }
-
-    const items = results.concat(customResults.map(r => r.item))
-    scrollable.innerHTML = `<div class="search-results"><div class="cat">${fillWith('emoji-item', items)}</div></div>`
-}
-window.searchEmojis = searchEmojis
-
-/** Returns friends whose status is not offline (grey/spymode/undefined count as offline). */
-function getOnlineFriends() {
-    const offlineIcons = new Set(['grey', 'spymode'])
-    return (global.user.friends || []).filter(f => {
-        const icon = global.users[getRelevantUser(f)]?.status?.icon
-        return icon && !offlineIcons.has(icon)
-    })
-}
-window.getOnlineFriends = getOnlineFriends
-
-/** Shared fuzzy search over a given friends pool. */
-function _searchFriendsInPool(event, pool) {
-    const query = event.target.value.trim()
-    const scrollable = document.querySelector('#friends-block .scrollable')
-    if (!scrollable) return
-
-    if (!query) {
-        scrollable.innerHTML = fillWith('friendCard', pool, 'column')
-        return
-    }
-
-    const results = pool
-        .map(f => ({ friendship: f, score: fuzzyScore(query, global.users[getRelevantUser(f)]?.display ?? '') }))
-        .filter(r => r.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .map(r => r.friendship)
-
-    scrollable.innerHTML = results.length
-        ? fillWith('friendCard', results, 'column')
-        : `<div style="padding:1rem;color:var(--text2)">${_t('Aucun ami trouvé')}</div>`
-}
-
-function searchFriends(event) { _searchFriendsInPool(event, global.user.friends) }
-window.searchFriends = searchFriends
-
-function searchFriendsOnline(event) { _searchFriendsInPool(event, getOnlineFriends()) }
-window.searchFriendsOnline = searchFriendsOnline
-
-/** Deduplicated servers that have at least one custom emoji (emoji-server-cat.html groups). */
-function emojiServers() {
-    const seen = new Set()
-    return Object.values(global.servers || {}).filter(s => {
-        if (!s || !s.id || seen.has(s.id)) return false
-        seen.add(s.id)
-        return s.customEmojis && s.customEmojis.length > 0
-    })
-}
-window.emojiServers = emojiServers
-
 
 
 function repaintConv(sub, value){
@@ -580,292 +412,8 @@ export function getRelevantUser(element){
 }
 window.getRelevantUser = getRelevantUser
 
-function sendCurrentMessage(target){
-    let body = target.value
-    const hasAttachments = pendingAttachments().length > 0
-    if (body.trim() === '' && !hasAttachments) return
 
-    // "/shrug" is expanded here; "/d 6" is sent as typed with a `command` the server runs
-    const slash = resolveSlashCommand(body)
-    if (slash?.error){ showSlashError(target); return }
-    if (slash?.block){
-        // "/todo" and "/sheet" post a block, not a message: it answers the reply in progress
-        // (insertConvBlock); attached files stay in the composer, shown, for the next message
-        closeSlashMenu()
-        target.value = ''
-        resizeHeight(undefined, target)
-        updateSendButton(target)
-        window.insertConvBlock(slash.block.type, slash.block.template)
-        return
-    }
-    if (slash?.text !== undefined) body = slash.text
-    closeSlashMenu()
-
-    // Send attachment objects with metadata for the backend.
-    const attachmentData = pendingAttachments().map(a => ({
-        dataUrl: a.dataUrl,
-        filename: a.name,
-        mimeType: a.type
-    }))
-
-    const conv = global.state.activeConv
-    // Optimistic message: render it immediately with a sentinel id and a
-    // "pending" state, then reconcile against the server response (real id +
-    // stored attachment paths). The sentinel can't collide with a real DB id.
-    const tempId = 'tmp_' + (global.state._tmpSeq = (global.state._tmpSeq || 0) + 1)
-    const message = {
-        "id": tempId,
-        "sender": global.user.id,
-        "place": conv,
-        "body": body,
-        "timestamp": Date.now(),
-        "reply": global.convs[conv].reply,
-        // local preview objects; swapped for server paths on reconcile
-        "attachments": attachmentData.map(a => ({dataUrl: a.dataUrl, filename: a.filename, mime: a.mimeType})),
-        "sendState": "pending",
-        // everything deliverMessage() needs to (re)send, kept for retry
-        "_payload": {content: body, reply: global.convs[conv].reply, attachments: attachmentData, command: slash?.command}
-    }
-    handleMessageGroup(message)
-    addElement('global.convs['.concat(conv,'].messages'), message)
-    bumpConvActivity(conv, message.timestamp)
-    scrollConvToBottom()
-
-    // Clear the composer right away so it feels instant.
-    target.value = ''
-    resizeHeight(undefined, target)
-    updateSendButton(target)
-    cancelReply()
-    removeAllAttachments()
-
-    deliverMessage(message)
-}
-window.sendCurrentMessage = sendCurrentMessage
-
-// Fire (or re-fire) the actual send for an optimistic message and wire up
-// success/failure. Reused by retrySend().
-function deliverMessage(message){
-    setMessageSendState(message, 'pending')
-    const p = message._payload
-    const onload = function(){
-        if (this.status >= 200 && this.status < 300){
-            reconcileSentMessage(message, this.responseText)
-        }else{
-            // Server responded with an error (5xx / 413 quota / …). onload fires
-            // for any completed response, so failure is detected by status.
-            handleQuotaError(this)   // shows the quota dialog when it's a 413
-            window.handleTimeoutError?.(this)   // 403 timed_out: lock the composer
-            markMessageFailed(message)
-        }
-    }
-    const req = xhr(
-        "send_message?conv=".concat(encodeURI(JSON.stringify({'id':message.place})), "&content=", encodeURIComponent(p.content), "&reply=", p.reply) + '&client_id=' + encodeURIComponent(global.state.clientID ?? ''),
-        onload, "POST", true, {"attachments": p.attachments, "command": p.command}
-    )
-    // Network-level failures: offline / unreachable fire onerror; a hung
-    // connection fires ontimeout (there is no default timeout otherwise).
-    req.timeout = 15000
-    req.onerror = () => markMessageFailed(message)
-    req.ontimeout = () => markMessageFailed(message)
-}
-window.deliverMessage = deliverMessage
-
-// Swap the optimistic placeholder for the server's saved message: re-key it
-// under the real DB id (so reactions/edits/replies target the right row) and
-// adopt the stored attachment paths.
-function reconcileSentMessage(message, responseText){
-    let realId, serverAttachments, notice
-    try {
-        const data = JSON.parse(responseText)
-        const m = data.message || data
-        realId = m.id
-        serverAttachments = m.attachments   // JSON string: [{mime,filename,filepath}]
-        notice = data.notice                // system notice posted by a slash command (dice roll)
-    } catch(e){ /* keep the temp id if the body isn't what we expect */ }
-
-    const conv = global.convs[message.place]
-    const tempId = message.id
-    if (conv && realId !== undefined && realId !== null && String(realId) !== String(tempId)){
-        delete conv.messages[tempId]
-        message.id = realId
-        conv.messages[realId] = message
-    }
-    if (typeof serverAttachments === 'string'){
-        try { message.attachments = JSON.parse(serverAttachments) } catch(e){}
-    }
-    message.sendState = 'sent'
-    delete message._payload
-    rerenderMessage(message, tempId)
-
-    if (notice){
-        notice.timestamp = Date.now()
-        handleMessageGroup(notice)
-        addElement('global.convs['.concat(notice.place,'].messages'), notice)
-        scrollConvToBottom()
-    }
-}
-
-function markMessageFailed(message){
-    setMessageSendState(message, 'failed')
-}
-
-function setMessageSendState(message, state){
-    message.sendState = state
-    rerenderMessage(message)
-}
-
-// Replace a single message's DOM node in place (its .group wrapper), so the
-// pending/failed/sent visuals and the real id-keyed reactive bindings refresh
-// without repainting the whole conversation.
-function rerenderMessage(message, oldId = message.id){
-    const el = document.getElementById('message-' + oldId)
-    const group = el?.closest('.group')
-    if (group){
-        group.outerHTML = fillWith('message', [message])
-    }
-}
-
-// Drop a deleted message (own delete, message_deleted WS notif, moderation) from
-// its conv's data and from the screen. Each message only has its own .group
-// wrapper, but the first one of a messageGroup sits inside the group header
-// (pfp, name, time): the whole messageGroup is redrawn, or removed with its date
-// separator when it was the last message, and the next one redrawn since its
-// separator depends on the previous group. Idempotent: the deleter's tab gets
-// both the HTTP answer and the WS notif.
-function removeMessageLocally(msgId){
-    const key = String(msgId)
-    const cid = Object.keys(global.convs || {}).find(c => global.convs[c]?.messages?.[key] !== undefined)
-    if (cid === undefined) return
-    const conv = global.convs[cid]
-    const message = conv.messages[key]
-    delete conv.messages[key]
-
-    const groups = conv.messageGroups || []
-    const g = groups.findIndex(group => group.messages.includes(message))
-    if (g === -1) return
-    const group = groups[g]
-    group.messages.splice(group.messages.indexOf(message), 1)
-    if (!group.messages.length){
-        groups.splice(g, 1)
-        groups.forEach((gr, i) => gr.id = i)   // getSeparator reads messageGroups[id-1]
-    }
-
-    // getSeparator/getAnswerBlock render against the active conv only
-    const groupEl = document.getElementById('message-' + key)?.closest('.message-group')
-    if (!groupEl || String(global.state.activeConv) !== String(cid)) return
-    let nextEl = groupEl.nextElementSibling
-    while (nextEl && !nextEl.classList.contains('message-group')) nextEl = nextEl.nextElementSibling
-
-    const container = groupEl.parentElement
-    if (group.messages.length){
-        replaceGroupDom(groupEl, group)
-    }else{
-        replaceGroupDom(groupEl, null)
-        if (nextEl && groups[g]) replaceGroupDom(nextEl, groups[g])
-    }
-    requestAnimationFrame(() => window.mountAllConvSpreadsheets?.(container))
-}
-window.removeMessageLocally = removeMessageLocally
-
-// Swap a rendered messageGroup (its .message-group and own date separator) for
-// a fresh render of `group`, or just remove it when `group` is null.
-function replaceGroupDom(groupEl, group){
-    const prev = groupEl.previousElementSibling
-    if (prev?.classList.contains('separator')) prev.remove()
-    if (group) groupEl.insertAdjacentHTML('beforebegin', fillWith('messageGroup', [group]))
-    groupEl.remove()
-}
-
-// Retry a message that failed to send, from the red retry icon.
-function retrySend(tempId){
-    const conv = global.convs[global.state.activeConv]
-    const message = conv?.messages?.[tempId]
-    if (!message || !message._payload) return
-    deliverMessage(message)
-}
-window.retrySend = retrySend
-
-// The message list is flex column-reverse, so the bottom (newest) sits at
-// scrollTop 0; scrolling up yields negative offsets.
-function getConvScrollable(){
-    return document.querySelector('#content .scrollable.bottom-margin')
-        || document.querySelector('#content .scrollable')
-}
-window.getConvScrollable = getConvScrollable
-
-function scrollConvToBottom(smooth = true){
-    const sc = getConvScrollable()
-    if (sc) sc.scrollTo({top: 0, behavior: smooth ? 'smooth' : 'auto'})
-}
-window.scrollConvToBottom = scrollConvToBottom
-
-// Called when a message arrives for the active conv. If the user is at the
-// bottom we keep them pinned; if they've scrolled up we surface a pill instead
-// of yanking the viewport.
-function onConvMessageArrived(){
-    const sc = getConvScrollable()
-    if (!sc) return
-    if (sc.scrollTop > -150){
-        scrollConvToBottom()
-    }else{
-        showNewMessagesPill(sc)
-    }
-}
-window.onConvMessageArrived = onConvMessageArrived
-
-function showNewMessagesPill(scrollable){
-    const host = scrollable.parentElement || scrollable
-    if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
-    let pill = host.querySelector('.new-msg-pill')
-    if (!pill){
-        pill = document.createElement('div')
-        pill.className = 'new-msg-pill'
-        pill.innerHTML = `<img class="icon" src="/static/icons/material/down.svg"/><span>${_t('Nouveaux messages')}</span>`
-        pill.onclick = () => { scrollConvToBottom(); pill.remove() }
-        host.appendChild(pill)
-        // Drop the pill once the user reaches the bottom on their own.
-        const onScroll = () => {
-            if (scrollable.scrollTop > -50){
-                pill.remove()
-                scrollable.removeEventListener('scroll', onScroll)
-            }
-        }
-        scrollable.addEventListener('scroll', onScroll)
-    }
-}
-window.showNewMessagesPill = showNewMessagesPill
-
-function sendMessage(event){
-    // On mobile, Enter inserts a newline; the send button is used to send instead
-    if (event.key === "Enter" && !event.shiftKey && !global.state.isMobile){
-        sendCurrentMessage(event.currentTarget)
-        event.preventDefault()
-    }else{
-        sendTyping()
-    }
-}
-window.sendMessage = sendMessage
-
-// Grey the mobile send button when there's nothing to send, accent it otherwise
-function updateSendButton(textarea){
-    if (!textarea){
-        // called from attachment handlers without a reference to the textarea
-        textarea = document.querySelector('.chat-input textarea')
-    }
-    const btn = textarea?.closest('.chat-input')?.querySelector('.send-btn')
-    if (!btn) return
-    const hasContent = textarea.value.trim() !== '' || pendingAttachments().length>0
-    btn.classList.toggle('active', hasContent)
-}
-window.updateSendButton = updateSendButton
-
-function sendButtonClick(event){
-    const textarea = event.currentTarget.closest('.chat-input').querySelector('textarea')
-    sendCurrentMessage(textarea)
-}
-window.sendButtonClick = sendButtonClick
-
-function resizeHeight(event, target = undefined){
+export function resizeHeight(event, target = undefined){
     if (!target){
         target = event.currentTarget
     }
@@ -874,7 +422,7 @@ function resizeHeight(event, target = undefined){
 }
 window.resizeHeight = resizeHeight
 
-function getConvName(conv,inputable = false){
+export function getConvName(conv,inputable = false){
     // Conv/group names and member display names are untrusted; this is rendered
     // raw by callers (innerHTML / attributes), so getConvName returns an
     // HTML-safe string. The raw value is still cached on conv.name for logic.
@@ -949,95 +497,8 @@ function getAnswerBlock(element){
 }
 window.getAnswerBlock = getAnswerBlock
 
-export function displayNotif(notif){
-    // First-column notif bubbles are exclusively for DMs/group convs. A notif whose
-    // "place" isn't a known conversation (e.g. a server channel that slipped through,
-    // or a conv not yet loaded) must not render — it would produce a broken bubble
-    // with no avatar/name. Channel messages are surfaced via the server badge instead.
-    if (notif.content.place && !global.convs?.[notif.content.place]) {
-        return
-    }
-    playNotifSound()
-    if(notif.content.place){
-        bumpConvNotif(notif.content.place)
-    }else{
-        for(let bubble of document.getElementsByClassName("notifIndicator")){
-            bubble.style.display="flex"
-        }
-    }
-}
 
-// The in-app ping, unless in "do not disturb" — or the app is in the phone's background,
-// where the push's own notification rings (once is enough).
-export function playNotifSound(){
-    if (global.user?.status?.mode === 2) return
-    if (isNative && document.visibilityState === 'hidden' && pushActive()) return
-    new Audio('static/sounds/notification.mp3').play().catch(() => {})
-}
-
-// Is the open place (global.state.activeConv) in front of the user? Not when the tab is
-// hidden, nor on a phone back on the list pane (the conv stays "active" there).
-export function placeOnScreen(){
-    if (document.visibilityState !== 'visible') return false
-    return !global.state.isMobile || document.body.dataset.pane !== 'selectors'
-}
-window.placeOnScreen = placeOnScreen
-
-// First-column bubbles: one per DM/group conv with unread messages, in
-// global.user.notifs ({conversation, number}). Seeded at boot from offline_notifs
-// (get_user_info), bumped live like the server does (notifyConvMessage), cleared by
-// markConvRead here or a "conv_read" notif from another of our tabs/devices.
-function bumpConvNotif(convId){
-    if (!global.user.notifs) global.user.notifs = []
-    const entry = global.user.notifs.find(n => n.conversation == convId)
-    if (entry) entry.number = (entry.number || 0) + 1
-    else global.user.notifs.unshift({conversation: Number(convId), number: 1})
-    setElement('global.user.notifs', global.user.notifs)
-    document.getElementById('conv' + convId)?.classList.add('unread')   // the DM list's row
-}
-
-export function clearConvNotif(convId){
-    document.getElementById('conv' + convId)?.classList.remove('unread')
-    if (!global.user?.notifs?.some(n => n.conversation == convId)) return false
-    setElement('global.user.notifs', global.user.notifs.filter(n => n.conversation != convId))
-    return true
-}
-window.clearConvNotif = clearConvNotif
-
-// Reading a conv: drop its bubble now, and its offline_notifs row (debounced: a busy
-// open conv doesn't fire a request per message). `force`: ask the server even without
-// a local bubble — a message read live still bumped the row server-side.
-const _convReadTimers = {}
-export function markConvRead(convId, force = false){
-    if (!convId || global.state.offline) return
-    if (!clearConvNotif(convId) && !force) return
-    clearTimeout(_convReadTimers[convId])
-    _convReadTimers[convId] = setTimeout(() => {
-        xhr(`mark_conv_read?conv_id=${convId}&client_id=${global.state.clientID ?? ''}`, () => {}, "POST")
-    }, 600)
-}
-window.markConvRead = markConvRead
-
-// Face of a conv bubble: the other member's avatar in a DM (or a group of two), else
-// the group's picture, else its initials — same rule as conversation_element.html.
-function convBubbleFace(convId){
-    const conv = global.convs?.[convId]
-    if (!conv?.members) return ''
-    const others = conv.members.filter(id => id != global.user.id).length
-    const pfp = (conv.private || others <= 1) ? global.users[notMe(conv.members, true)]?.pfp : conv.pfp
-    if (pfp) return `<img src="${escapeHTML(attachmentUrl(pfp))}" alt="">`
-    getConvName(conv)   // fills conv.name for unnamed groups
-    return escapeHTML(getSlug(conv.name || '?'))
-}
-window.convBubbleFace = convBubbleFace
-
-function convBubbleName(convId){
-    const conv = global.convs?.[convId]
-    return conv?.members ? getConvName(conv) : ''
-}
-window.convBubbleName = convBubbleName
-
-function notMe(userList, loadUser=false){
+export function notMe(userList, loadUser=false){
     if (userList == undefined) {
         return undefined
     }
@@ -1196,71 +657,3 @@ function hideLoadingScreen() {
         loadingScreen.style.display = 'none';
     });
 }
-
-
-function showIncomingCallNotification(callData) {
-    // TODO USE A TEMPLATE INSTEAD OF CREATING ELEMENTS LIKE A SAVAGE
-    const isVideo = callData.call_type === 'video';
-    const callTypeText = isVideo ? _t("appel vidéo") : _t("appel vocal");
-
-    const initiator = callData.participants[0];
-    const initiatorName = global.users[initiator]?.display || 'Un utilisateur';
-
-    const notification = document.createElement('div');
-    notification.className = 'incoming-call-notification';
-    notification.innerHTML = `
-        <div class="incoming-call-content">
-            <img class="icon large" src="/static/icons/material/${isVideo ? 'videocam' : 'call'}.svg"/>
-            <h3>${initiatorName}</h3>
-            <p>${callTypeText} ${_t("entrant")}</p>
-            <div class="incoming-call-actions">
-                <button class="btn-accept" onclick="acceptCall(${callData.id}, ${isVideo})">
-                    <img class="icon" src="/static/icons/material/call.svg"/>
-                    ${_t("Accepter")}
-                </button>
-                <button class="btn-decline" onclick="declineCall(${callData.id})">
-                    <img class="icon" src="/static/icons/material/call_end.svg"/>
-                    ${_t("Refuser")}
-                </button>
-            </div>
-        </div>
-    `;
-
-    document.body.appendChild(notification);
-
-    const notifSound = document.getElementById('call-ringtone');
-    if (notifSound) {
-        notifSound.play().catch(e => console.log('Cannot play ringtone:', e));
-    }
-}
-window.showIncomingCallNotification = showIncomingCallNotification;
-
-window.acceptCall = async function(callId, hasVideo) {
-    const notification = document.querySelector('.incoming-call-notification');
-    if (notification) {
-        notification.remove();
-    }
-
-    const ringtone = document.getElementById('call-ringtone');
-    if (ringtone) {
-        ringtone.pause();
-        ringtone.currentTime = 0;
-    }
-
-    await joinCall(callId, hasVideo);
-};
-
-window.declineCall = function(callId) {
-    // Supprimer la notification
-    const notification = document.querySelector('.incoming-call-notification');
-    if (notification) {
-        notification.remove();
-    }
-
-    // Arrêter la sonnerie
-    const ringtone = document.getElementById('call-ringtone');
-    if (ringtone) {
-        ringtone.pause();
-        ringtone.currentTime = 0;
-    }
-};

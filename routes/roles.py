@@ -10,6 +10,7 @@ import re
 
 from vesta import Server, HTTPError
 import permissions
+from params import int_param, json_param
 from routes.moderation import _notify_server
 
 MAX_ROLE_NAME = 24            # role.name is varchar(24)
@@ -27,21 +28,6 @@ def notify_permissions_changed(self, server_id, exclude=None):
                                           "content": {"server_id": int(server_id)}}, exclude=exclude)
 
 
-def _int(self, value, name):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise HTTPError(self.response, 400, f"invalid {name}")
-
-
-def _parse_json(self, value, kind, name):
-    try:
-        parsed = json.loads(value or "")
-    except ValueError:
-        raise HTTPError(self.response, 400, f"invalid {name}")
-    if not isinstance(parsed, kind):
-        raise HTTPError(self.response, 400, f"invalid {name}")
-    return parsed
 
 
 def _server_roles(self, server_id):
@@ -60,7 +46,7 @@ def _validated_permissions(self, uid, server_id, value, current, everyone=False)
     Op rights only exist on op servers and never for @everyone (it would make every
     member a Mycelium admin). Keys already stored but no longer in the catalogue
     (legacy "mycelium_admin"…) are kept as long as they're not added."""
-    wanted = _parse_json(self, value, dict, "permissions")
+    wanted = json_param(self, value, dict, "permissions")
     allowed = set(permissions.SERVER_PERMISSIONS)
     if not everyone and self.db.getSomething("op_servs", server_id, "server"):
         allowed |= permissions.OP_PERMISSIONS
@@ -92,7 +78,7 @@ def _attribute(self, server_id, account_id, role_id):
 @Server.expose
 def edit_server_role(self, server_id, action=None, field=None, value=None, targetId=None):
     uid = self.getUser()
-    server_id = _int(self, server_id, "server_id")
+    server_id = int_param(self, server_id, "server_id")
     self.require_server_perm(uid, server_id, "manage-roles")
     result = _edit_server_role(self, uid, server_id, action, field, value, targetId)
     notify_permissions_changed(self, server_id, exclude=uid)   # only reached on success
@@ -116,7 +102,7 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
         self.db.edit("server", server_id, "default_permissions", json.dumps(perms))
         return json.dumps({"status": "ok", "permissions": perms})
 
-    role = self.db.getSomething("role", _int(self, targetId, "targetId"))
+    role = self.db.getSomething("role", int_param(self, targetId, "targetId"))
     if not role or role["server"] != server_id:
         raise HTTPError(self.response, 404, "role not found")
     _require_outranks(self, uid, server_id, role)
@@ -129,7 +115,7 @@ def _edit_server_role(self, uid, server_id, action, field, value, targetId):
         return json.dumps({"status": "ok"})
 
     if action in ("attribute", "unattribute"):
-        account_id = _int(self, value, "value")
+        account_id = int_param(self, value, "value")
         if action == "attribute":
             _require_holds_role_rights(self, uid, server_id, role)
             if not self.db.getFilters("accessserver", ["account", "=", account_id, "and", "server", "=", server_id]):
@@ -168,10 +154,10 @@ def reorder_server_roles(self, server_id, order):
     server, top first. Below the owner, roles at or above your highest role
     must keep their place."""
     uid = self.getUser()
-    server_id = _int(self, server_id, "server_id")
+    server_id = int_param(self, server_id, "server_id")
     self.require_server_perm(uid, server_id, "manage-roles")
 
-    order = [_int(self, rid, "order") for rid in _parse_json(self, order, list, "order")]
+    order = [int_param(self, rid, "order") for rid in json_param(self, order, list, "order")]
     roles = _server_roles(self, server_id)
     current = [r["id"] for r in roles]
     if len(order) != len(current) or set(order) != set(current):
@@ -193,16 +179,16 @@ def reorder_server_roles(self, server_id, order):
 def add_role_members(self, server_id, role_id, members):
     """Give a role to several members at once. `members` = JSON list of account ids."""
     uid = self.getUser()
-    server_id = _int(self, server_id, "server_id")
+    server_id = int_param(self, server_id, "server_id")
     self.require_server_perm(uid, server_id, "manage-roles")
 
-    role = self.db.getSomething("role", _int(self, role_id, "role_id"))
+    role = self.db.getSomething("role", int_param(self, role_id, "role_id"))
     if not role or role["server"] != server_id:
         raise HTTPError(self.response, 404, "role not found")
     _require_outranks(self, uid, server_id, role)
     _require_holds_role_rights(self, uid, server_id, role)
 
-    accounts = [_int(self, m, "members") for m in _parse_json(self, members, list, "members")]
+    accounts = [int_param(self, m, "members") for m in json_param(self, members, list, "members")]
     if len(accounts) > MAX_BULK_MEMBERS:
         raise HTTPError(self.response, 400, f"at most {MAX_BULK_MEMBERS} members at once")
     member_ids = {row["account"] for row in self.db.getFilters("accessserver", ["server", "=", server_id]) or []}
@@ -223,7 +209,7 @@ def _channel(self, channelId, channelType):
     table = self._getChannelTable(channel_type)
     if not table or channel_type not in permissions.CHANNEL_PERMISSIONS:
         raise HTTPError(self.response, 400, "invalid channel type")
-    chan = self.db.getSomething(table, _int(self, channelId, "channelId"))
+    chan = self.db.getSomething(table, int_param(self, channelId, "channelId"))
     if not chan:
         raise HTTPError(self.response, 404, "channel not found")
     return chan, channel_type, table
@@ -234,7 +220,7 @@ def _overwrite_target(self, uid, server_id, roleId, accountId):
     a role below yours, a member whose highest role is below yours, or @everyone
     (like edit_server_role: anyone holding a role outranks it, a role-less member doesn't)."""
     if accountId not in (None, ""):
-        account = _int(self, accountId, "accountId")
+        account = int_param(self, accountId, "accountId")
         if not self.db.getFilters("accessserver", ["account", "=", account, "and", "server", "=", server_id]):
             raise HTTPError(self.response, 400, "not a member of this server")
         if self.db.getSomething("server", server_id)["owner"] == account \
@@ -244,7 +230,7 @@ def _overwrite_target(self, uid, server_id, roleId, accountId):
     if roleId in (None, "", EVERYONE):
         _require_outranks(self, uid, server_id, None)
         return None, None
-    role = self.db.getSomething("role", _int(self, roleId, "roleId"))
+    role = self.db.getSomething("role", int_param(self, roleId, "roleId"))
     if not role or role["server"] != server_id:
         raise HTTPError(self.response, 403, "role not in server")
     _require_outranks(self, uid, server_id, role)
@@ -300,7 +286,6 @@ def edit_channel_permissions(self, channelId, channelType, action, roleId=None, 
         set (allow, deny: JSON lists) - replace the target's overwrite
         setPermission (permission, value=allow|deny|inherit) - one tri-state switch
         remove                        - delete the target's overwrite
-        addRole / removeRole          - legacy: allow view + send / remove (roleId)
     """
     uid = self.getUser()
     chan, channel_type, table = _channel(self, channelId, channelType)
@@ -327,7 +312,7 @@ def _edit_channel_permissions(self, uid, chan, channel_type, table, action, role
     allow_now = set((row or {}).get("permissions") or {})
     deny_now = set((row or {}).get("deny") or {})
 
-    if action in ("remove", "removeRole"):
+    if action == "remove":
         if row:
             # Removing clears every right it set: same "only what you have" check
             _save_overwrite(self, uid, chan, channel_type, role, account, set(), set(), row)
@@ -336,15 +321,10 @@ def _edit_channel_permissions(self, uid, chan, channel_type, table, action, role
 
     if action == "add":
         row = row or _save_overwrite(self, uid, chan, channel_type, role, account, set(), set(), None)
-    elif action == "addRole":
-        if not row:
-            scope = permissions.CHANNEL_PERMISSIONS[channel_type]
-            row = _save_overwrite(self, uid, chan, channel_type, role, account,
-                                  {"view-channels", "send-messages"} & scope, set(), None)
     elif action == "set":
         row = _save_overwrite(self, uid, chan, channel_type, role, account,
-                              _parse_json(self, allow or "[]", list, "allow"),
-                              _parse_json(self, deny or "[]", list, "deny"), row)
+                              json_param(self, allow or "[]", list, "allow"),
+                              json_param(self, deny or "[]", list, "deny"), row)
     elif action == "setPermission":
         right = permissions.CHANNEL_ALIASES.get(permission, permission)
         if value not in ("allow", "deny", "inherit"):

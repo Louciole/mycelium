@@ -1,5 +1,5 @@
 // Spreadsheets in a notes channel, live between viewers: a sheet keeps its content in its own
-// tables (REST, routes/workspaces.py), and every saved change is announced to the note's room
+// tables (REST, routes/spreadsheets.py), and every saved change is announced to the note's room
 // (note_sheet, relayed like the note's operations by routes/notes_sync.py). A viewer sees
 // values, formats, widths and rows added or removed without reopening the note, keeps what
 // they are typing, everyone ends on what the database holds even when two people write the
@@ -274,7 +274,6 @@ test.describe('Notes - live spreadsheets', () => {
         expect(await post(`/save_spreadsheet_cell_format?${base}&cell_id=A2&bg_color=%23e03131`)).toBe(403);
         expect(await post(`/save_spreadsheet_col_width?${base}&col_idx=0&width=500`)).toBe(403);
         expect(await post(`/save_spreadsheet_structure?${base}&op=delete-row&ref=A2`)).toBe(403);
-        expect(await post(`/save_spreadsheet?${base}&data=${encodeURIComponent('{"rows":1}')}`)).toBe(403);
 
         // A write forced from the page is undone: the sheet goes back to what is stored
         await b.evaluate((uuid) => window.global.state.spreadsheetViews[uuid].saveEdit('A2', 'hacked'), sheet);

@@ -2,7 +2,8 @@ import global from "./framework/global.mjs"
 import {setElement} from "./framework/vesta.mjs"
 import {goTo} from "./framework/navigation.mjs"
 import {escapeHTML as esc} from "./framework/templating.mjs"
-import {createForumPost, editForumPost, editForumTags, editForumSettings, fetchForum, pendingAttachments} from "./crud.mjs"
+import {createForumPost, editForumPost, editForumTags, editForumSettings, fetchForum} from "./crud.mjs"
+import {pendingAttachments} from "./message-attachments.mjs"
 import {getForumViewPrefs, saveForumViewPrefs} from "./forumPrefs.mjs"
 
 const SORT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 4l-4 4h3v9h2V8h3L7 4zm10 16l4-4h-3V7h-2v9h-3l4 4z"/></svg>'

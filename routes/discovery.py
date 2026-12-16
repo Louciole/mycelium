@@ -1,4 +1,4 @@
-"""Community discovery, invitations, dashboards and server email.
+"""Community discovery, invitations and dashboards.
 
 Endpoints take the live Mycelium instance as ``self``; shared helpers remain on
 the class (see server.py).
@@ -6,7 +6,6 @@ the class (see server.py).
 import json
 import secrets
 import datetime
-import requests
 
 from vesta import Server, HTTPError
 from constants import B62
@@ -293,39 +292,3 @@ def get_dashboard(self, server_id, service_id):
             else:
                 board[data[i]["name"]] = data[i]["value"]
         return json.dumps(board, default=str)
-
-
-@Server.expose
-def refresh_dashboard(self, service):
-    uid = self.getUser()
-
-    services = {"synapse": {"local": "http://locahost:9876/unibridgeRefresh",
-                            "prod": "https://synapse.carbonlab.dev/unibridgeRefresh"}
-                }
-
-    if service not in services:
-        raise HTTPError(self.response, 404, "Not Found")
-
-    if self.config.get("server", "debug") == "false":
-        endpoint = services[service]["prod"]
-    else:
-        endpoint = services[service]["local"]
-
-    try:
-        response = requests.post(endpoint, timeout=10)
-        if response.status_code == 200:
-            return json.dumps({"status": "ok", "data": response.json()})
-        else:
-            return json.dumps({"status": "error", "code": response.status_code, "message": response.text})
-    except requests.RequestException as e:
-        return json.dumps({"status": "error", "message": str(e)})
-
-
-@Server.expose
-def send_email(self, server_id, to, subject, body):
-    uid = self.getUser()
-    op = self.db.getSomething("op_servs", server_id, "server")
-    if not op:
-        raise HTTPError(self.response, 403, "forbidden")
-
-    self.require_server_perm(uid, server_id, "dashboard-read")

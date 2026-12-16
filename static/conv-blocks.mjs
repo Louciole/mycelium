@@ -579,7 +579,7 @@ function tricountModel(state) {
     m.rows = [...items].reverse().map(item => ({
         m, item, d: item.data,
         form: view.editing === item.id ? expenseForm(m, item) : null,
-        date: isIsoDate(item.data.date) ? formatDate(item.data.date) : "",
+        date: isIsoDate(item.data.date) ? formatDayMonth(item.data.date) : "",
         split: item.data.split.length === people.length ? _t("everyone")
             : item.data.split.map(id => m.name[id] ?? "?").join(", "),
     }))
@@ -611,7 +611,7 @@ function today() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
 }
 
-function formatDate(iso) {
+function formatDayMonth(iso) {
     const [y, mo, d] = iso.split("-").map(Number)
     return new Date(y, mo - 1, d).toLocaleDateString(global.settings?.lang || undefined, {day: "numeric", month: "short"})
 }

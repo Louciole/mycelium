@@ -137,9 +137,3 @@ def get_vocal_channel_state(self, channel_id):
     if call_state:
         return json.dumps(call_state.to_dict(), default=str)
     return json.dumps({"active": False}, default=str)
-
-
-@Server.expose
-def register_activity(self, SDP):
-    uid = self.getUser()
-    self.db.insertDict("active_client", {"userid": uid, "SDP": SDP})

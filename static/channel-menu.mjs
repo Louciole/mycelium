@@ -10,6 +10,7 @@ import {xhr} from "./framework/templating.mjs"
 import {orderServDirs, loadServer} from "./crud.mjs"
 import {channelTypeOf} from "./channel-permissions.mjs"
 import {channelLink} from "./routes.mjs"
+import {showToast} from "./dialogs.mjs"
 
 const DIR_KEYS = ["channels", "vocals", "drives", "notes", "forums"]
 
@@ -84,13 +85,6 @@ window.collapseAllCategories = () => setCollapsedCategories((global.state.curren
 // ── Actions ──────────────────────────────────────────────────────────────────
 
 window.markCategoryRead = (catId) => categoryUnreads(catId).forEach(chan => markChannelRead(chan.id))
-
-let toastTimer
-function showToast(text) {
-    setElement("global.state.toast", text)
-    clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => setElement("global.state.toast", null), 2000)
-}
 
 window.copyChannelLink = (id, type) => {
     navigator.clipboard.writeText(channelLink(global.state.currentServer.id, type, id))

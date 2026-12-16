@@ -190,9 +190,9 @@ test.describe('Channel permissions', () => {
 
         // Private drive: listing its files used to only check server membership
         const drive = await createChannel(s.owner, sid, 'drive');
-        expect(await status(b.page, `/get_drive_files?drive_id=${drive}`)).toBe(200);
+        expect(await status(b.page, `/list_drive?drive_id=${drive}`)).toBe(200);
         await api(s.owner, `${perms(drive, 'drive')}&action=togglePrivacy`);
-        expect(await status(b.page, `/get_drive_files?drive_id=${drive}`)).toBe(403);
+        expect(await status(b.page, `/list_drive?drive_id=${drive}`)).toBe(403);
         await s.close();
     });
 
@@ -459,9 +459,8 @@ test.describe('Channel permissions', () => {
 
         await setPerm(s.owner, drive, 'roleId=everyone', 'send-messages', 'deny', 'drive');
         expect(await status(b.page, `/create_drive_folder?drive_id=${drive}&foldername=nope`)).toBe(403);
-        expect(await status(b.page, `/move_drive_folder?folder_id=${f1}&target_folder=${f2}`)).toBe(403);
         expect((await moveItems(b.page)).moved_folders).toBe(0);
-        expect(await status(b.page, `/get_drive_folders?drive_id=${drive}`)).toBe(200);   // still readable
+        expect(await status(b.page, `/list_drive?drive_id=${drive}`)).toBe(200);   // still readable
 
         await setPerm(s.owner, drive, 'roleId=everyone', 'send-messages', 'inherit', 'drive');
         expect(await status(b.page, `/create_drive_folder?drive_id=${drive}&foldername=yes`)).toBe(200);

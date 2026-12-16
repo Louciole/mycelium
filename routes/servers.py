@@ -13,7 +13,7 @@ from message_helpers import (_enrichMessagesWithPolls, _enrichMessagesWithReacti
 from constants import USER_STORAGE_QUOTA, SERVER_STORAGE_QUOTA
 import permissions
 from routes.roles import notify_permissions_changed
-from routes.workspaces import release_note_images
+from routes.note_images import release_note_images
 
 CHANNEL_TYPES = ("textual", "vocal", "drive", "note", "forum")
 CHANNEL_TABLES = ("textual_channel", "vocal_channel", "drive_channel", "notes_channel", "forum_channel")

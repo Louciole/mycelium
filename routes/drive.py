@@ -10,14 +10,6 @@ from constants import USER_STORAGE_QUOTA, SERVER_STORAGE_QUOTA
 
 
 @Server.expose
-def upload_image(self):
-    uid = self.getUser()
-    user = self.db.getSomething("mycelium_account", uid)
-    self.getUsersStatus([user],detailed=True)
-    return json.dumps(user, default=str)
-
-
-@Server.expose
 def uploadDriveOnBehalf(self, API_KEY, email, filename, file):
     return self.drive.upload_on_behalf(API_KEY, email, filename, file)
 
@@ -60,11 +52,6 @@ def list_drive(self, drive_id, folder_id=None):
 
 
 @Server.expose
-def get_drive_files(self, drive_id, parent_folder=None):
-    return self.drive.get_files(drive_id, parent_folder)
-
-
-@Server.expose
 def preview_drive_file(self, file_id, max_bytes=2000):
     return self.drive.preview_file(file_id, max_bytes)
 
@@ -91,11 +78,6 @@ def create_drive_folder(self, drive_id, foldername, parent_folder=None):
 
 
 @Server.expose
-def get_drive_folders(self, drive_id, parent_folder=None):
-    return self.drive.get_folders(drive_id, parent_folder)
-
-
-@Server.expose
 def rename_drive_item(self, item_type, item_id, name):
     return self.drive.rename_item(item_type, item_id, name)
 
@@ -109,16 +91,6 @@ def drive_links(self, refs):
 @Server.expose
 def delete_drive_folder(self, folder_id):
     return self.drive.delete_folder(folder_id)
-
-
-@Server.expose
-def move_drive_file(self, file_id, target_folder=None):
-    return self.drive.move_file(file_id, target_folder)
-
-
-@Server.expose
-def move_drive_folder(self, folder_id, target_folder=None):
-    return self.drive.move_folder(folder_id, target_folder)
 
 
 @Server.expose
