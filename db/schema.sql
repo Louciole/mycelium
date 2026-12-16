@@ -41,13 +41,72 @@ create table if not exists server (
     default_permissions jsonb DEFAULT '{"view-channels": "", "send-messages": ""}'  -- @everyone
 );
 
+create table if not exists server_folder (
+    id bigserial NOT NULL PRIMARY KEY,
+    account integer NOT NULL,
+    name varchar(44),
+    color varchar(7),
+    place float NOT NULL DEFAULT 0,
+    open boolean NOT NULL DEFAULT false
+);
+create index if not exists idx_server_folder_account on server_folder(account);
+
 create table if not exists accessServer (
     id bigserial NOT NULL PRIMARY KEY,
     account integer NOT NULL,
-    server integer NOT NULL references server(id) ON DELETE CASCADE
+    server integer NOT NULL references server(id) ON DELETE CASCADE,
+    place float,
+    folder bigint references server_folder(id) ON DELETE SET NULL
 );
 create index if not exists idx_accessserver_server on accessServer(server, account);
 create index if not exists idx_accessserver_account on accessServer(account);
+create index if not exists idx_accessserver_folder on accessServer(folder);
+
+-- A joined/created server goes first in the rail (as on Discord), whatever path inserts it.
+CREATE OR REPLACE FUNCTION rail_place_on_join()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.place IS NULL THEN
+        NEW.place := coalesce((SELECT min(p) FROM (
+            SELECT place AS p FROM accessServer WHERE account = NEW.account AND folder IS NULL
+            UNION ALL SELECT place FROM server_folder WHERE account = NEW.account) t), 1) - 1;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS rail_place_on_join_trigger ON accessServer;
+CREATE TRIGGER rail_place_on_join_trigger
+BEFORE INSERT ON accessServer
+FOR EACH ROW
+EXECUTE FUNCTION rail_place_on_join();
+
+-- A folder holds 2 servers or more: one left (leave, kick, ban, server deleted, dragged out)
+-- takes the folder's place at the top level and the folder goes. AFTER triggers run at the
+-- end of the statement: a multi-row UPDATE (dissolving a folder) is seen as a whole.
+CREATE OR REPLACE FUNCTION rail_dissolve_small_folder()
+RETURNS TRIGGER AS $$
+DECLARE
+    folder_place float;
+BEGIN
+    IF OLD.folder IS NULL OR (TG_OP = 'UPDATE' AND NEW.folder IS NOT DISTINCT FROM OLD.folder) THEN
+        RETURN NULL;
+    END IF;
+    IF (SELECT count(*) FROM accessServer WHERE folder = OLD.folder) >= 2 THEN
+        RETURN NULL;
+    END IF;
+    SELECT place INTO folder_place FROM server_folder WHERE id = OLD.folder;
+    UPDATE accessServer SET folder = NULL, place = folder_place WHERE folder = OLD.folder;
+    DELETE FROM server_folder WHERE id = OLD.folder;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS rail_dissolve_small_folder_trigger ON accessServer;
+CREATE TRIGGER rail_dissolve_small_folder_trigger
+AFTER DELETE OR UPDATE OF folder ON accessServer
+FOR EACH ROW
+EXECUTE FUNCTION rail_dissolve_small_folder();
 
 -- Trigger function to update server member_count
 CREATE OR REPLACE FUNCTION update_server_member_count()

@@ -1,4 +1,4 @@
-<div id="gif-board" class="emoji-board gif-board" data-target="gif" aria-label="GIF" onclick="gifKeepOpen(event)"
+<div id="gif-board" class="emoji-board gif-board" data-target="gif" aria-label="GIF"
      ondragover="gifDragOver(event)" ondragleave="gifDragLeave(event)" ondrop="gifDrop(event)">
     <div class="gif-grabber" aria-hidden="true" onpointerdown="gifGrab(event)"><span></span></div>
     ${Subscribe('global.gifBoard.tab', () => fillWith('gif-board-body', [global.gifBoard]), 'gif-body')}

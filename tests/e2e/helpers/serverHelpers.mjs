@@ -67,16 +67,11 @@ export async function getServerIds(page) {
  * Opens a server from the sidebar using its ID.
  */
 export async function openServerFromSidebarById(page, serverId) {
-    const serverIndex = await page.evaluate((id) => {
-        const servers = Object.values(window.global?.servers || {});
-        return servers.findIndex((server) => Number(server.id) === Number(id));
-    }, serverId);
-
-    expect(serverIndex).toBeGreaterThanOrEqual(0);
-
-    const serverIcons = page.locator('#servers .item.serveur');
-    await expect(serverIcons).toHaveCount(serverIndex + 1, { timeout: 10000 });
-    await serverIcons.nth(serverIndex).click();
+    // The rail has its own order (rail.mjs): the icon is found by its id, its closed folder opened first
+    const icon = page.locator(`#server-item-${serverId}`);
+    const closedFolder = page.locator('.rail-folder:not(.open)', { has: icon });
+    if (await closedFolder.count()) await closedFolder.locator('.folder-head').click();
+    await icon.click({ timeout: 10000 });
 
     await page.waitForFunction((id) => {
         return Number(window.global?.state?.currentServer?.id) === Number(id)

@@ -39,6 +39,8 @@ import {} from "/static/roles.mjs"; // Server settings › Roles (list, editor, 
 import {channelTypeOf} from "/static/channel-permissions.mjs"; // Channel settings › Permissions (overwrites)
 import {} from "/static/mailIdentities.mjs"; // Server settings › Adresses d'envoi (notes mail blocks)
 import {} from "/static/channel-menu.mjs"; // Right-click menu of a sidebar channel
+import {} from "/static/rail.mjs"; // Server rail: order, folders, the folder menu
+import {} from "/static/rail-drag.mjs"; // Server rail drag & drop (pointer events: mouse and touch)
 import {} from "/static/accounts.mjs"; // Profile menu › Switch Accounts (several accounts on one device)
 // Capacitor bridge — only activates when running inside a native shell
 import { hideSplash, registerPushNotifications, appEventsReady, isNative, pushActive } from "/static/capacitor-bridge.mjs";
@@ -1103,7 +1105,7 @@ printWatermark("Mycelium@carbonlab.dev", "https://github.com/Louciole/mycelium")
 // global subtrees to snapshot, and the IndexedDB name.
 // Notes have their own cache (workspaces/noteSync.mjs: the op log, appended, per account)
 configurePersistence({
-    keys: ['user', 'users', 'servers', 'convs', 'privateConvs', 'forums'],
+    keys: ['user', 'users', 'servers', 'serverFolders', 'convs', 'privateConvs', 'forums'],
     dbName: 'mycelium',
     version: 1,   // bump when the shape of one of these subtrees changes (older snapshots are then dropped)
 })

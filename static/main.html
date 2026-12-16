@@ -161,8 +161,10 @@
         </div>
         <div class="global-user-notifs" data-content="()=>fillWith('convNotif',global.user.notifs)"></div>
         <hr>
-        <div id="servers" class="global-servers" data-default-class="global-servers" data-content="()=&gt;fillWith('server-icon', global.servers)">
+        <div id="servers" class="global-servers" data-default-class="global-servers" data-content="()=&gt;fillWith('rail-entry', railOrder())">
         </div>
+        <div class="global-state-folderMenu" data-content="()=&gt;folderMenuHtml()"></div>
+        <div class="global-state-folderSettings" data-content="()=&gt;folderSettingsHtml()"></div>
         <div class="container">
             <div id="new-server" class="item action" data-haptic="medium" onclick="openCreateServer()">+</div>
             <span class="tooltip left" data-i18n>Ajouter un serveur</span>

@@ -1320,6 +1320,7 @@ import routes.notes_sync     # noqa: E402,F401
 import routes.mail           # noqa: E402,F401
 import routes.mail_blocks    # noqa: E402,F401
 import routes.gifs           # noqa: E402,F401
+import routes.server_folders # noqa: E402,F401
 ws_handlers.HANDLERS.update(routes.notes_sync.WS_HANDLERS)
 
 

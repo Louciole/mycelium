@@ -1,0 +1,27 @@
+<section class="menu-wrapper folder-settings-wrapper" onclick="event.target === event.currentTarget && closeFolderSettings()">
+    <div class="folder-settings" id="folder-settings" role="dialog" aria-modal="true" aria-labelledby="folder-settings-title">
+        <div class="folder-settings-head">
+            <h2 id="folder-settings-title">${_t('Paramètres du dossier')}</h2>
+            <button type="button" class="folder-settings-close" aria-label="${_t('Fermer')}" onclick="closeFolderSettings()"></button>
+        </div>
+        <label class="folder-settings-label" for="folder-settings-name">${_t('Nom du dossier')}</label>
+        <input type="text" id="folder-settings-name" maxlength="44" autocomplete="off" value="${escapeHTML(element.name)}"
+               placeholder="${escapeHTML(folderServers(element.id).map(s => s.name).join(', '))}"
+               oninput="setFolderDraftName(this.value)" onkeydown="event.key === 'Enter' && saveFolderSettings()">
+        <span class="folder-settings-label">${_t('Couleur du dossier')}</span>
+        <div class="folder-swatches-main">
+            <button type="button" class="folder-swatch big${element.color ? '' : ' on'}" id="folder-color-default"
+                    title="${_t('Par défaut')}" onclick="pickFolderColor(null)"><span class="swatch-mark check"></span></button>
+            <label class="folder-swatch big custom${folderCustomColor(element.color) ? ' on' : ''}" id="folder-color-custom"
+                   style="${folderCustomColor(element.color) ? '--swatch: ' + escapeHTML(element.color) : ''}" title="${_t('Couleur personnalisée')}">
+                <input type="color" value="${folderCustomColor(element.color) ? escapeHTML(element.color) : '#5865f2'}" onchange="pickFolderColor(this.value)">
+                <span class="swatch-mark check"></span><span class="swatch-mark pen"></span>
+            </label>
+        </div>
+        <div class="folder-swatches">
+            ${FOLDER_COLORS.map(color => `<button type="button" class="folder-swatch${(element.color || '').toLowerCase() === color ? ' on' : ''}"
+                style="--swatch: ${color}" title="${color}" onclick="pickFolderColor('${color}')"></button>`).join('')}
+        </div>
+        <button type="button" class="folder-settings-done" id="folder-settings-done" onclick="saveFolderSettings()">${_t('Terminé')}</button>
+    </div>
+</section>

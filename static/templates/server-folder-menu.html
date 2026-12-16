@@ -1,0 +1,28 @@
+<div class="ctx-menu" id="folder-menu" role="menu" style="left: ${element.x}px; top: ${element.y}px">
+    ${element.panel ? `<button type="button" class="ctx-item ctx-back" onclick="closeFolderSubmenu(event)">
+            <span class="ctx-label">${_t('Retour')}</span>
+        </button>
+        <div class="ctx-sep" role="separator"></div>
+        ${fillWith('server-folder-moves', [element])}`
+    : `<button type="button" role="menuitem" class="ctx-item" id="folder-menu-read" ${folderHasUnread(element.id) || folderMentions(element.id) ? '' : 'disabled'}
+            onmouseenter="hoverFolderMenu(event)" onclick="closeFolderMenu(event); markServerFolderRead(${element.id})">
+        <span class="ctx-label">${_t('Marquer le dossier comme lu')}</span>
+    </button>
+    <div class="ctx-sep" role="separator"></div>
+    <button type="button" role="menuitem" aria-haspopup="menu" class="ctx-item${element.sub ? ' open' : ''}" id="folder-menu-move"
+            onmouseenter="hoverFolderMenu(event, true)" onclick="openFolderSubmenu(event)">
+        <span class="ctx-label">${_t('Déplacer vers...')}</span>${includeTemplate('ctx-chevron')}
+    </button>
+    <div class="ctx-sep" role="separator"></div>
+    <button type="button" role="menuitem" class="ctx-item" id="folder-menu-settings"
+            onmouseenter="hoverFolderMenu(event)" onclick="closeFolderMenu(event); openFolderSettings(${element.id})">
+        <span class="ctx-label">${_t('Paramètres du dossier')}</span>
+    </button>
+    <button type="button" role="menuitem" class="ctx-item" id="folder-menu-close-all"
+            onmouseenter="hoverFolderMenu(event)" onclick="closeFolderMenu(event); closeAllServerFolders()">
+        <span class="ctx-label">${_t('Fermer tous les dossiers')}</span>
+    </button>`}
+</div>
+${element.sub ? `<div class="ctx-menu ctx-submenu" id="folder-submenu" role="menu" style="left: ${element.sub.x}px; top: ${element.sub.y}px">
+    ${fillWith('server-folder-moves', [element])}
+</div>` : ''}

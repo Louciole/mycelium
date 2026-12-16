@@ -465,6 +465,10 @@ export async function onMessage(event) {
                 case "server_removed":
                     window.onRemovedFromServer?.(message.content.content);
                     break;
+                // Another tab of the account reordered the rail / changed a folder (rail.mjs)
+                case "server_rail":
+                    window.onServerRailChanged?.(message.content.content);
+                    break;
                 case "server_timeout":
                     window.applyTimeoutState?.(message.content.content.server_id, message.content.content.expires_at);
                     break;

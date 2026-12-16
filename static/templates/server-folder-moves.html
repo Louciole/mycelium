@@ -1,0 +1,5 @@
+${[['up', _t('Monter')], ['down', _t('Descendre')], ['top', _t('Tout en haut')], ['bottom', _t('Tout en bas')]].map(([where, label]) =>
+    `<button type="button" role="menuitem" class="ctx-item" id="folder-move-${where}" ${canMoveServerFolder(element.id, where) ? '' : 'disabled'}
+            onclick="closeFolderMenu(event); moveServerFolder(${element.id}, '${where}')">
+        <span class="ctx-label">${label}</span>
+    </button>`).join('')}

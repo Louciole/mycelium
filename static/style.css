@@ -314,6 +314,325 @@ section{
     opacity: 1;
 }
 
+/* ── Server rail: folders and drag & drop (rail.mjs, rail-drag.mjs) ── */
+#servers {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+#servers img, .rail-ghost img {
+    -webkit-user-drag: none;
+}
+.rail-folder {
+    --folder-color: var(--accent);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 50px;
+    border-radius: 16px;
+    margin-bottom: 0.4em;
+}
+.rail-folder > .container {
+    margin-bottom: 0;
+}
+/* Open: a neutral capsule around the folder icon and its servers, as on Discord */
+.rail-folder.open {
+    background: var(--bg);
+    padding: 4px 0;
+}
+.rail-folder .folder-servers {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 0.4em;
+}
+.rail-folder .folder-servers > .container:last-child {
+    margin-bottom: 0;
+}
+/* Inside a folder the icons are smaller: the capsule keeps the rail's width */
+#main-selector .folder-servers .item {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+}
+#main-selector .folder-servers .item:hover,
+#main-selector .folder-servers .item.selected {
+    border-radius: 12px;
+}
+.folder-servers .indicator {
+    transform: translateX(-15px);
+}
+.rail-folder.open .folder-servers {
+    display: flex;
+}
+#main-selector .folder-head {
+    border-radius: 15px;
+    background: var(--bg);
+}
+#main-selector .rail-folder.open .folder-head {
+    background: transparent;
+}
+.folder-mosaic {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    width: 37px;
+    height: 37px;
+}
+.folder-thumb {
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--accent);
+    color: var(--text);
+    font-size: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.folder-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.folder-icon {
+    display: none;
+    width: 26px;
+    height: 26px;
+    background: var(--folder-color);
+    -webkit-mask: url(/static/icons/material/folder.svg) center / contain no-repeat;
+    mask: url(/static/icons/material/folder.svg) center / contain no-repeat;
+}
+.rail-folder.open .folder-mosaic { display: none; }
+.rail-folder.open .folder-icon { display: block; }
+/* Open, the folder's servers show their own badges */
+.rail-folder.open > .container > .notifIndicator,
+.rail-folder.open > .container > div:has(> .notifIndicator) { display: none; }
+.rail-folder.open > .container > .indicator.smol:not(:hover) { opacity: 0; }
+/* Closed with the server shown in it: the folder is the selected one */
+.rail-folder:not(.open):has(.serveur.selected) > .container > .indicator {
+    height: 40px;
+    opacity: 1;
+}
+
+/* Drag (rail-drag.mjs): the dragged icon follows the pointer, its slot stays empty,
+   a green line shows where it lands. Nothing else moves or animates meanwhile. */
+#main-selector .rail-source .item,
+#main-selector .rail-folder.rail-source > .container > .item {
+    background: var(--bg);
+    border-radius: 15px;
+    color: transparent;
+}
+.rail-source .item > *,
+.rail-source > .indicator, .rail-source > .container > .indicator,
+.rail-source .notifIndicator,
+.rail-folder.rail-source .folder-servers {
+    display: none !important;
+}
+.rail-folder.rail-source {
+    background: none;
+}
+#main-selector .rail-ghost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 10000;
+    pointer-events: none;
+    border-radius: 15px;
+    will-change: transform;
+    transition: none;
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.35);
+}
+.rail-drop-line {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 9999;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--green);
+    pointer-events: none;
+    will-change: transform;
+    display: none;
+}
+.rail-drop-line.on {
+    display: block;
+}
+/* Over the middle of a server: dropping makes a folder of the two */
+#main-selector .item.rail-combine {
+    border-radius: 15px;
+    transform: scale(0.8);
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--text) 30%, var(--bg));
+    transition: transform 120ms, box-shadow 120ms;
+}
+.rail-drag-active, .rail-drag-active * {
+    cursor: grabbing !important;
+}
+.rail-drag-active #main-selector .item:not(.rail-combine) {
+    transition: none;
+}
+.rail-drag-active #main-selector .item:not(.rail-combine):hover {
+    border-radius: 50%;
+}
+.rail-drag-active #main-selector .rail-folder .item:hover,
+.rail-drag-active #main-selector .rail-source .item {
+    border-radius: 15px;
+}
+.rail-drag-active #main-selector .tooltip,
+.rail-drag-active #main-selector .item:hover ~ .indicator:not(.smol) {
+    visibility: hidden;
+}
+
+/* Folder settings (templates/server-folder-settings.html), Discord-like */
+.menu-wrapper.folder-settings-wrapper {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    z-index: 130;
+}
+.folder-settings {
+    box-sizing: border-box;
+    width: min(470px, calc(100vw - 32px));
+    padding: 24px;
+    background: var(--bg2);
+    color: var(--text);
+    border-radius: 8px;
+    border: 1px solid var(--bg3);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    display: flex;
+    flex-direction: column;
+    text-align: start;
+}
+.folder-settings-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+.folder-settings-head h2 {
+    margin: 0;
+    font-size: 1.25rem;
+}
+.folder-settings-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    cursor: pointer;
+    background: var(--text2);
+    -webkit-mask: url(/static/icons/material/close.svg) center / 24px no-repeat;
+    mask: url(/static/icons/material/close.svg) center / 24px no-repeat;
+}
+.folder-settings-close:hover {
+    background: var(--text);
+}
+.folder-settings label.folder-settings-label {
+    font-weight: 600;
+    font-size: 0.95rem;
+    margin-bottom: 8px;
+}
+.folder-settings input[type="text"] {
+    box-sizing: border-box;
+    width: 100%;
+    height: 40px;
+    padding: 10px 12px;
+    margin-bottom: 20px;
+    border-radius: 8px;
+    border: 1px solid var(--bg3);
+    background: var(--bg4);
+    color: var(--text);
+    font-size: 0.95rem;
+}
+.folder-settings input[type="text"]:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+.folder-swatches-main {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.folder-swatch {
+    --swatch: var(--accent);
+    position: relative;
+    box-sizing: border-box;
+    padding: 0;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    border: none;
+    background: var(--swatch);
+    cursor: pointer;
+}
+.folder-swatch.big {
+    width: 70px;
+    height: 50px;
+    border-radius: 6px;
+}
+.folder-swatch.custom {
+    --swatch: transparent;
+    border: 1px solid var(--bg3);
+    display: block;
+}
+.folder-swatch.custom input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+}
+.folder-swatch .swatch-mark {
+    position: absolute;
+    pointer-events: none;
+    background: #fff;
+}
+.folder-swatch.big .swatch-mark.check {
+    inset: 0;
+    -webkit-mask: url(/static/icons/material/check.svg) center / 28px no-repeat;
+    mask: url(/static/icons/material/check.svg) center / 28px no-repeat;
+}
+.folder-swatch:not(.on) .swatch-mark.check {
+    display: none;
+}
+.folder-swatch .swatch-mark.pen {
+    top: 4px;
+    right: 4px;
+    width: 14px;
+    height: 14px;
+    -webkit-mask: url(/static/icons/material/edit.svg) center / contain no-repeat;
+    mask: url(/static/icons/material/edit.svg) center / contain no-repeat;
+}
+.folder-swatch.custom.on .swatch-mark.pen {
+    display: none;
+}
+.folder-swatches {
+    display: grid;
+    grid-template-columns: repeat(10, 24px);
+    gap: 10px;
+    margin-bottom: 24px;
+}
+.folder-swatches .folder-swatch.on {
+    box-shadow: 0 0 0 2px var(--bg2), 0 0 0 4px var(--text);
+}
+.folder-settings-done {
+    padding: 10px;
+    border: none;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+.folder-settings-done:hover {
+    filter: brightness(1.1);
+}
+
 .menu-wrapper .menu{
     width: 80vw;
     height: fit-content;
@@ -4174,6 +4493,8 @@ img[src=""]{   /* no file: attachmentUrl() of an unset pfp */
 
 .serveur img {
     width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
 .member-list-header h3{

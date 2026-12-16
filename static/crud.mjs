@@ -17,6 +17,7 @@ import imageEditor, { emojiImageEditor } from "/static/imageEditor.mjs"
 import {initActivity} from "./activity.mjs";
 import {isSystemMessage} from "./system-messages.mjs";
 import {getForumViewPrefs} from "./forumPrefs.mjs";
+import {applyRail} from "./rail.mjs";
 
 function changeUsername(){
     const input = document.getElementById("username-input")
@@ -92,6 +93,8 @@ export function loadServers(){
         setElement(`global.servers`, servers)
     };
     xhr("get_user_servers",onload).onerror = () => serversAnswered(false)
+    // The rail's folders and order (rail.mjs)
+    xhr("get_server_rail", function () { if (this.status === 200) applyRail(JSON.parse(this.responseText)) })
 }
 
 export function loadConvs(renderOnly = false){

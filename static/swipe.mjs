@@ -68,6 +68,7 @@ export function initSwipe(){
 
     body.addEventListener('touchmove', e => {
         if (!tracking) return
+        if (global.state.railDragging){ tracking = false; return }   // the finger drags a server (rail-drag.mjs)
         const ox = e.touches[0].clientX - startX
         const oy = e.touches[0].clientY - startY
 

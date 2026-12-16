@@ -1,0 +1,16 @@
+<div class="rail-folder ${element.folder.open ? 'open' : ''}" data-folder-id="${element.id}" style="${element.folder.color ? '--folder-color: ' + escapeHTML(element.folder.color) : ''}">
+    <div class="container" data-rail="folder" data-id="${element.id}">
+        <div class="item folder-head" id="server-folder-${element.id}" role="button" tabindex="0" aria-expanded="${!!element.folder.open}"
+             onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleServerFolder(event, ${element.id}) }" onpointerdown="railPointerDown(event)" onclick="toggleServerFolder(event, ${element.id})" oncontextmenu="openFolderMenu(event, ${element.id})">
+            <div class="folder-mosaic">${fillWith('server-folder-thumb', element.servers.slice(0, 4))}</div>
+            <span class="folder-icon"></span>
+        </div>
+        ${Subscribe('global.user.server_unread', (id = element.id) => folderHasUnread(id) ? 'smol' : '', 'indicator', {element: element.id, target: 'class'})}
+        ${Subscribe('global.user.server_mention_counts', (id = element.id) => {
+            const count = folderMentions(id)
+            return count > 0 ? `<div class="outlined notifIndicator">${count}</div>` : ''
+        }, undefined, {element: element.id})}
+        <span class="tooltip left">${escapeHTML(folderLabel(element.id))}</span>
+    </div>
+    <div class="folder-servers">${fillWith('server-icon', element.servers)}</div>
+</div>

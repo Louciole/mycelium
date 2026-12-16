@@ -75,14 +75,6 @@ export function openGifBoard() {
     if (!el.classList.contains("touch")) setTimeout(() => el.querySelector("[data-gif-field='query']")?.focus({preventScroll: true}))
 }
 
-/**
- * A click inside the board on something its own handler repainted away: the target is no
- * longer in the board, and the floating menus' outside-click check would close it.
- */
-export function gifKeepOpen(event) {
-    if (!event.target.isConnected) event.stopPropagation()
-}
-
 export function gifTab(name) {
     setElement("global.gifBoard.tab", name)
     if (name === "search" && !state.search.loaded) loadGifs("search")
@@ -388,7 +380,7 @@ export function gifGrab(event) {
 }
 
 Object.assign(window, {
-    openGifBoard, gifKeepOpen, gifTab, gifSub, gifColumns, loadGifs, gifMore, gifScrolled, gifSearchInput, gifPickTag,
+    openGifBoard, gifTab, gifSub, gifColumns, loadGifs, gifMore, gifScrolled, gifSearchInput, gifPickTag,
     gifSend, gifActions, gifCloseSheet, gifDelete, gifReport, gifFileChosen, gifDragOver, gifDragLeave,
     gifDrop, gifCommitTag, gifTagKey, gifRemoveTag, gifSubmitUpload, gifGrab,
 })

@@ -247,7 +247,7 @@ function getChannelArray(channelType) {
 }
 
 // Steps of 1 at the ends, like the server's end-of-list places (routes/servers.py)
-function computePlace(prevPlace, nextPlace) {
+export function computePlace(prevPlace, nextPlace) {
     if (prevPlace != null && nextPlace != null) return (prevPlace + nextPlace) / 2
     if (prevPlace != null) return prevPlace + 1
     if (nextPlace != null) return nextPlace - 1

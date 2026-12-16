@@ -89,7 +89,8 @@ def delete_server(self, server_id):
 @Server.expose
 def get_user_servers(self):
     uid = self.getUser()
-    servers = self.db.getSomethingProxied("server", "accessserver", "account", uid)
+    from routes.server_folders import rail_servers
+    servers = rail_servers(self, uid)
     for server in servers:
         server["customEmojis"] = self.db.getAll("server_emoji", server["id"], "server")
     return json.dumps(servers, default=str)
