@@ -1,0 +1,33 @@
+<div id="notifications-settings" class="voice-settings">
+<h1>${_t("Notifications")}</h1>
+
+<div class="voice-option">
+    <div>
+        <strong>${_t("Notifications de bureau")}</strong>
+        <p class="voice-hint">${webPushFailed() ? _t("Le navigateur n'a pas pu s'abonner aux notifications : réessaie plus tard.") : {
+            unsupported: _t("Ce navigateur ne permet pas les notifications de Mycelium."),
+            denied: _t("Bloquées par le navigateur : autorise les notifications dans les paramètres du site, puis réactive-les ici."),
+        }[webPushState()] ?? _t("Messages privés et mentions, même quand Mycelium est fermé. Rien en « Ne pas déranger ».")}</p>
+    </div>
+    <label class="switch">
+        <input type="checkbox" id="webpush-switch" ${webPushState() === 'on' ? 'checked' : ''}
+               ${['unsupported', 'denied'].includes(webPushState()) ? 'disabled' : ''} onchange="setWebPush(this.checked)">
+        <span class="slider"></span>
+    </label>
+</div>
+
+<hr>
+
+<h1>${_t("Application")}</h1>
+
+<div class="voice-option">
+    <div>
+        <strong>${_t("Installer Mycelium")}</strong>
+        <p class="voice-hint">${{
+            installed: _t("Mycelium est installé sur cet appareil."),
+            available: _t("Une fenêtre à part, une icône dans le menu Démarrer et la barre des tâches."),
+        }[installState()] ?? _t("Ton navigateur ne propose pas l'installation ici (Chrome ou Edge : menu › Installer Mycelium).")}</p>
+    </div>
+    ${installState() === 'available' ? `<div class="btn blue" id="install-app" onclick="installApp()">${_t("Installer")}</div>` : ''}
+</div>
+</div>

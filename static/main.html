@@ -11,7 +11,7 @@
     <meta content="./images/logo.png" property="og:image">
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
-    <meta name="theme-color" content="#1a1a2e">
+    <meta name="theme-color" content="#1E1F22">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Mycelium</title>
@@ -19,6 +19,9 @@
     <script src="/capacitor.js"></script>
     <script type="module" src="/static/capacitor-bridge.mjs"></script>
     <link rel="icon" type="image/x-icon" href="/static/images/favicon.ico">
+    <!-- Installable app (Chrome/Edge "Install"): its window, icon and taskbar badge; notifications: webpush.mjs -->
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/images/icons/icon-192.png">
     <script type="module" src="/static/main.mjs"></script>
     <script type="module" src="/static/navigation.mjs"></script>
     <script type="module" src="/static/controls.mjs"></script>

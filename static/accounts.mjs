@@ -14,6 +14,7 @@ import {closeFM} from "/static/framework/navigation.mjs";
 import {switchAccount, logoutAccount, leaveAccount} from "/static/framework/account.mjs";
 import {pruneSnapshots, saveSnapshot} from "/static/framework/persistence.mjs";
 import {nativeLogout} from "/static/capacitor-bridge.mjs";
+import {webPushLogout} from "/static/webpush.mjs";
 import {inCall} from "/static/webrtc.mjs";
 import {pruneNotesCache, saveNotes, holdNoteSends} from "/static/workspaces/noteSync.mjs";
 
@@ -26,6 +27,7 @@ const APP = '/channels'
 const frameworkLogout = window.logout
 window.logout = async () => {
     try { await nativeLogout() } catch (e) { /* best effort: never block a logout */ }
+    try { await webPushLogout() } catch (e) { /* the same for this browser */ }
     await forgetPrivateImages()
     return frameworkLogout()
 }

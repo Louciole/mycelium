@@ -8,6 +8,8 @@ html{
     --bg3: #23272A;
     --bg4: #1E1F22;
     --bg5: #101112;
+    /* The app's height: the window's, less the installed app's title bar when it draws its own (below) */
+    --app-height: 100svh;
     --text: #F2F3F5;
     --text2: #a8a8a8;
     --text2bis: #4c4f57;
@@ -36,11 +38,75 @@ html{
     font-display: swap;
 }
 
+/* Installed app with the window's title bar hidden (manifest display_override; the user's choice, Chrome
+   never hides it by itself): the app draws its own (templates/titlebar.html, titlebar.mjs), Discord-style,
+   in the strip the browser gives (env(titlebar-area-*): left of the window's buttons). The app below it. */
+#titlebar { display: none; }
+@media (display-mode: window-controls-overlay) {
+    html {
+        --app-height: calc(100svh - env(titlebar-area-height, 0px));
+        background: var(--bg4);
+    }
+    /* Its content under the bar: a padding, not an offset — the absolute menus placed in viewport
+       coordinates (.flying-menu, .modale) keep body's top edge, the window's, as their origin */
+    body { padding-top: env(titlebar-area-height, 0px); }
+    #titlebar {
+        display: flex;
+        align-items: center;
+        position: fixed;
+        top: 0;
+        left: env(titlebar-area-x, 0px);
+        width: env(titlebar-area-width, 100%);
+        height: env(titlebar-area-height, 33px);
+        background: var(--bg4);
+        color: var(--text);
+        z-index: 10001;
+        -webkit-app-region: drag;   /* moves the window, a double click maximizes it */
+        app-region: drag;
+    }
+    #titlebar button {
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
+    }
+}
+.titlebar-nav { display: flex; gap: 2px; padding-left: 8px; }
+.titlebar-nav button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    cursor: pointer;
+}
+.titlebar-nav button:hover { background: var(--bg3); }
+.titlebar-nav button.disabled { opacity: 0.35; pointer-events: none; }
+.titlebar-nav img.icon { width: 18px; height: 18px; }
+.titlebar-nav img.forward { transform: scaleX(-1); }
+/* In the middle of the window, as Discord's */
+.titlebar-place {
+    position: absolute;
+    left: calc(50vw - env(titlebar-area-x, 0px));
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 40vw;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.titlebar-place span { overflow: hidden; text-overflow: ellipsis; }
+.titlebar-place img { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; }
+
 body{
     display: flex;
     position: fixed;
     width: 100vw;
-    height: 100svh;
+    height: var(--app-height);
     margin: 0;
     font-family: 'Open Sans', "Noto Emoji", sans-serif;
     overflow: hidden;
@@ -1899,7 +1965,7 @@ section{
 .settings-menu{
     position: absolute;
     width: 100vw;
-    height: 100svh;
+    height: var(--app-height);
     background: var(--bg);
     color: var(--text2);
     flex-direction: row;
@@ -1942,8 +2008,8 @@ section{
 }
 
 .settings-menu .scrollable{
-    height: 100svh;
-    max-height: 100svh;
+    height: var(--app-height);
+    max-height: var(--app-height);
 }
 
 .settings-menu .close{
@@ -2504,7 +2570,7 @@ input[type="text"]{
     position: absolute;
     right: 0;
     width: 100vw;
-    height: 100svh;
+    height: var(--app-height);
     justify-content: center;
     align-items: center;
     z-index: 12;
@@ -3526,7 +3592,7 @@ select {
 }
 
 #drag-wrapper {
-    height: 100svh;
+    height: var(--app-height);
     width: 100vw;
     top: 0;
     right: 0;
@@ -3580,7 +3646,7 @@ select {
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 100vh;
+    height: var(--app-height);
     width: 100vw;
     position: absolute;
     background: rgb(10 10 10 / 73%);
@@ -4631,7 +4697,7 @@ input:checked + .slider:before {
     display: flex;
     flex-direction: column;
     width: 100%;
-    height: 100svh;
+    height: var(--app-height);
     color: var(--text);
 }
 
@@ -8083,7 +8149,7 @@ span.progress-bar {
 
 #content .scrollable:has(#note-editor) {
     background: var(--bg4);
-    max-height: 100svh;
+    max-height: var(--app-height);
 }
 
 .poll-message {
@@ -8929,9 +8995,10 @@ body.offline [data-needs-network] {
 }
 
 /* ── New version toast (static/sw-update.mjs, templates/update-toast.html) ── */
-#update-toast {
+#update-toast, #notif-toast {
     position: fixed;
-    top: calc(1rem + env(safe-area-inset-top));   /* below the notch / status bar (Capacitor, edge-to-edge) */
+    /* below the notch / status bar (Capacitor, edge-to-edge), and the installed app's window buttons */
+    top: calc(1rem + env(safe-area-inset-top) + env(titlebar-area-height, 0px));
     right: calc(1rem + env(safe-area-inset-right));
     z-index: 10002;
     max-width: calc(100vw - 2rem - env(safe-area-inset-left) - env(safe-area-inset-right));
@@ -8942,14 +9009,14 @@ body.offline [data-needs-network] {
     color: #fff;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 }
-#update-toast button {
+#update-toast button, #notif-toast button {
     border: none;
     background: none;
     color: inherit;
     font: inherit;
     cursor: pointer;
 }
-#update-toast .update-toast-apply {
+#update-toast .update-toast-apply, #notif-toast .update-toast-apply {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -8957,17 +9024,19 @@ body.offline [data-needs-network] {
     padding: 0.7rem 0.4rem 0.7rem 1rem;
     text-align: left;
 }
-#update-toast .update-toast-apply:hover { text-decoration: underline; }
-#update-toast span { font-size: 0.85rem; opacity: 0.9; }
+#update-toast .update-toast-apply:hover, #notif-toast .update-toast-apply:hover { text-decoration: underline; }
+#update-toast span, #notif-toast span { font-size: 0.85rem; opacity: 0.9; }
 /* the app's close cross: a "+" turned a quarter (.menu .close) */
-#update-toast .close {
+#update-toast .close, #notif-toast .close {
     padding: 0.2rem 0.6rem;
     font-size: 1.6rem;
     line-height: 1;
     opacity: 0.8;
     transform: rotateZ(45deg);
 }
-#update-toast .close:hover { opacity: 1; }
+#update-toast .close:hover, #notif-toast .close:hover { opacity: 1; }
+/* offering the browser's notifications (webpush.mjs): the app's accent, not the update's green */
+#notif-toast { background: var(--accent); }
 #update-toast.applying { opacity: 0.7; pointer-events: none; }
 
 /* ==================== VOCAL CHANNELS ==================== */

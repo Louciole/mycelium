@@ -1,16 +1,26 @@
-"""Push notifications (FCM for Android, APNs through FCM for iOS), sent by the worker (push_job)."""
+"""Push notifications, sent by the worker: FCM for Android, APNs through FCM for iOS (push_job),
+Web Push for browsers (webpush_job, webpush.py: the installed PWA's, any desktop browser's).
+Two jobs, so a failure on one side never holds back nor repeats the other's."""
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import firebase_admin
 from firebase_admin import credentials, messaging
 from vesta import job, Retry
 
+import webpush
 from constants import PATH
+
+# Web Push: how long a push service keeps a message for a browser that is off, by type
+# (an incoming call is stale in a minute)
+WEB_PUSH_TTL = {"call": 60}
+WEB_PUSH_DEFAULT_TTL = 4 * 3600
 
 
 class PushMixin:
 
     def _initPush(self):
+        self._initWebPush()
         self.push_enabled = False   # FCM/APNs pushes go out (sendPushNotification); /config tells the app
         if self.config.getboolean("server", "DEBUG"):
             print("Running in DEBUG mode: Firebase Admin SDK initialization skipped.")
@@ -26,18 +36,37 @@ class PushMixin:
         except Exception as e:
             print(f"Failed to initialize Firebase Admin SDK: {e}")
 
+    def _initWebPush(self):
+        """The VAPID key browsers subscribe with (created at first start, never committed).
+        In DEBUG too: a developer's browser gets its notifications from the dev server."""
+        self.web_push_key = None
+        self.web_push_public = None
+        # Deployed: a path in [DEPLOY] SHARED, so every release reads the same key (a new key = every
+        # browser's subscription refused until it opens the app again)
+        path = self.config.get("PUSH", "VAPID_KEY_PATH", fallback="vapid_private.pem")
+        try:
+            self.web_push_key = webpush.load_vapid_key(os.path.join(PATH, path))
+            self.web_push_public = webpush.public_key(self.web_push_key)
+        except Exception as e:
+            print(f"WARNING: Web Push disabled, no VAPID key at {path}: {e!r}")
+        # A contact for the push services (RFC 8292): who to tell if this server misbehaves
+        mail = self.config.get("MAILING", "MAILING_ADDRESS", fallback="")
+        self.web_push_subject = self.config.get("PUSH", "VAPID_SUBJECT", fallback=f"mailto:{mail}" if mail else "https://mycelium.carbonlab.dev")
+        self._webPushPool = None
+
     def sendPushNotification(self, uid, data):
         """
         Send a generic push notification to a user's registered devices.
         uid: target user ID
         data: dict with 'title', 'body', and optional 'data' dict
         """
-        # Do not send notifications in DEBUG mode
-        if self.config.getboolean("server", "DEBUG") or not getattr(self, "push_enabled", False):
-            return
-        # FCM calls are network round trips (100+ ms): the worker sends them (push_job), in
-        # order per account — a place's message push always leaves before its read push
-        self.enqueue("push", {"uid": uid, "data": data}, account=uid)
+        # Network round trips (100+ ms): the worker sends them. FCM (push_job): not in DEBUG
+        # (push_enabled is False then), in order per account — a place's message push always
+        # leaves before its read push. Web Push (webpush_job): whenever there is a key.
+        if getattr(self, "push_enabled", False) and not self.config.getboolean("server", "DEBUG"):
+            self.enqueue("push", {"uid": uid, "data": data}, account=uid)
+        if getattr(self, "web_push_key", None):
+            self.enqueue("webpush", {"uid": uid, "data": data}, account=uid)
 
     def _pushMessages(self, uid, data, tokens):
         """The FCM messages of one push to one account's devices: [(message, token)]."""
@@ -85,8 +114,61 @@ class PushMixin:
                 payload=messaging.APNSPayload(aps=messaging.Aps(content_available=True))),
             token=t), t) for t in tokens]
 
+    def sendWebPushBatch(self, messages):
+        """In the worker: message pushes to the browsers' subscriptions, on a few threads (each
+        is an HTTPS round trip). No read pushes: a browser must show a notification for each push
+        (userVisibleOnly), the page closes the ones of a place read instead (webpush.mjs).
+        Not in "do not disturb" (status mode 2): no desktop notifications, as its menu says.
+        Not retried (webpush_job): the push services keep messages for an offline browser
+        themselves, and a retry would show the ones already delivered twice. Subscriptions they
+        refuse for good are forgotten: gone (404, 410), or made with another VAPID key (401, 403;
+        the browser subscribes again with the current one when the app opens, webpush.mjs)."""
+        rows = self.db._do(lambda c: c.execute(
+            "SELECT w.account, w.endpoint, w.p256dh, w.auth FROM web_push_subscription w "
+            "LEFT JOIN status s ON s.id = w.account "
+            "WHERE w.account = ANY(%s) AND COALESCE(s.mode, 0) <> 2",
+            (list({p["uid"] for p in messages}),)).fetchall())
+        subscriptions = {}
+        for r in rows:
+            subscriptions.setdefault(r["account"], []).append(r)
+        sends = []
+        for p in messages:
+            data = p["data"]
+            extra = {k: str(v) for k, v in (data.get("data") or {}).items()}
+            kind = extra.get("type", "message")
+            message = {"title": data.get("title", "Mycelium"), "body": data.get("body", ""),
+                       "data": extra, "account": str(p["uid"])}
+            # Topic: a place's message still waiting at the push service is replaced by its next one
+            topic = f"conv{extra['convId']}" if kind == "message" and extra.get("convId", "").isdigit() else None
+            for sub in subscriptions.get(p["uid"], []):
+                sends.append((sub, message, WEB_PUSH_TTL.get(kind, WEB_PUSH_DEFAULT_TTL), topic))
+        if not sends:
+            return
+        if self._webPushPool is None:
+            self._webPushPool = ThreadPoolExecutor(8, thread_name_prefix="webpush")
+
+        def one(item):
+            sub, message, ttl, topic = item
+            try:
+                return sub, webpush.send(self.web_push_key, self.web_push_subject, sub, message, ttl, "high", topic)
+            except Exception as e:   # one browser's failure is not the others'
+                print(f"[webpush] uid={sub['account']} failed: {e!r}")
+                return sub, 0
+
+        gone = []
+        for sub, status in self._webPushPool.map(one, sends):
+            if status in (401, 403, 404, 410):
+                gone.append(sub["endpoint"])
+            elif status not in (200, 201, 202):
+                print(f"[webpush] uid={sub['account']} status={status} host={sub['endpoint'][:40]}")
+        if gone:
+            try:
+                self.db._do(lambda c: c.execute("DELETE FROM web_push_subscription WHERE endpoint = ANY(%s)", (gone,)))
+            except Exception as e:   # forgotten next time
+                print("[webpush] forgetting subscriptions failed:", repr(e))
+
     def sendPushBatch(self, payloads):
-        """In the worker: one round of pushes (no two for the same account, see vesta/jobs.py),
+        """In the worker: one round of FCM pushes (no two for the same account, see vesta/jobs.py),
         sent with send_each in groups of 500 messages; tokens FCM says are gone are forgotten."""
         uids = list({p["uid"] for p in payloads})
         rows = self.db._do(lambda c: c.execute(
@@ -140,3 +222,8 @@ class PushMixin:
 @job("push", batch=500, retries=2)
 def push_job(server, payloads):
     server.sendPushBatch(payloads)
+
+
+@job("webpush", batch=500, retries=0)
+def webpush_job(server, payloads):
+    server.sendWebPushBatch(payloads)

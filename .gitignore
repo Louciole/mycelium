@@ -20,3 +20,4 @@ yarn.lock
 /tests/.e2e-created-servers.jsonl
 /playwright-report/
 serviceAccountKey.json
+/vapid_private.pem

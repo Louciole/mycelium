@@ -4,8 +4,10 @@ import {setElement} from "./framework/vesta.mjs"
 import {xhr, escapeHTML} from "./framework/templating.mjs"
 import {isNative, pushActive} from "./capacitor-bridge.mjs"
 import {getConvName, getSlug, notMe} from "./main.mjs"
+import {closePlaceNotifications, osNotifies} from "./webpush.mjs"
 
-export function displayNotif(notif){
+// pushed: the server also sends this one as a push (a DM message): see playNotifSound
+export function displayNotif(notif, pushed = true){
     // First-column notif bubbles are exclusively for DMs/group convs. A notif whose
     // "place" isn't a known conversation (e.g. a server channel that slipped through,
     // or a conv not yet loaded) must not render — it would produce a broken bubble
@@ -13,7 +15,7 @@ export function displayNotif(notif){
     if (notif.content.place && !global.convs?.[notif.content.place]) {
         return
     }
-    playNotifSound()
+    playNotifSound(pushed)
     if(notif.content.place){
         bumpConvNotif(notif.content.place)
     }else{
@@ -23,11 +25,13 @@ export function displayNotif(notif){
     }
 }
 
-// The in-app ping, unless in "do not disturb" — or the app is in the phone's background,
-// where the push's own notification rings (once is enough).
-export function playNotifSound(){
+// The in-app ping, unless in "do not disturb" — or, for what the server pushes (`pushed`: DM
+// messages, mentions…), the app is in the phone's background, or out of focus on a computer with
+// the browser's notifications on: the push's own notification rings (once is enough).
+export function playNotifSound(pushed = true){
     if (global.user?.status?.mode === 2) return
-    if (isNative && document.visibilityState === 'hidden' && pushActive()) return
+    if (pushed && isNative && document.visibilityState === 'hidden' && pushActive()) return
+    if (pushed && osNotifies()) return
     new Audio('static/sounds/notification.mp3').play().catch(() => {})
 }
 
@@ -54,6 +58,7 @@ function bumpConvNotif(convId){
 
 export function clearConvNotif(convId){
     document.getElementById('conv' + convId)?.classList.remove('unread')
+    closePlaceNotifications(convId)   // and its browser notification, if one is shown
     if (!global.user?.notifs?.some(n => n.conversation == convId)) return false
     setElement('global.user.notifs', global.user.notifs.filter(n => n.conversation != convId))
     return true

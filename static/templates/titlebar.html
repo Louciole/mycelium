@@ -1,0 +1,11 @@
+<header id="titlebar">
+    <div class="titlebar-nav">
+        <button type="button" class="${titlebarCanGo(-1) ? '' : 'disabled'}" aria-label="${_t("Retour")}" onclick="history.back()">
+            <img class="icon" src="/static/icons/material/back.svg" alt="">
+        </button>
+        <button type="button" class="${titlebarCanGo(1) ? '' : 'disabled'}" aria-label="${_t("Suivant")}" onclick="history.forward()">
+            <img class="icon forward" src="/static/icons/material/back.svg" alt="">
+        </button>
+    </div>
+    <div class="titlebar-place">${titlebarPlace()}</div>
+</header>

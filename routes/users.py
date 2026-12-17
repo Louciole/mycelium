@@ -11,6 +11,7 @@ import secrets
 import datetime
 
 from vesta import Server, HTTPError
+import webpush
 from constants import B62, USER_STORAGE_QUOTA
 from message_helpers import _lookupMessagePlace, vocal_chat_place
 
@@ -72,6 +73,48 @@ def unregister_device(self, token=''):
             "DELETE FROM device_token WHERE account = %s AND token = %s",
             (uid, token)
         ))
+    return json.dumps({"status": "ok"})
+
+
+MAX_WEB_PUSH_SUBSCRIPTIONS = 10   # an account's browsers; past it, the oldest go
+
+
+@Server.expose
+def register_web_push(self, endpoint='', p256dh='', auth=''):
+    """
+    Register this browser's Web Push subscription for the active account (static/webpush.mjs,
+    at every boot while notifications are on). A browser notifies one account: the endpoint
+    moves to whoever registers it last, as register_device does for a phone.
+
+    POST body (JSON): PushSubscription.toJSON() flattened: { endpoint, p256dh, auth }
+    """
+    uid = self.getUser()
+    endpoint = (endpoint or '').strip()
+    if not webpush.allowed_endpoint(endpoint):
+        raise HTTPError(self.response, 400, "Unknown push service")
+    if not webpush.valid_keys(p256dh or '', auth or ''):
+        raise HTTPError(self.response, 400, "Invalid subscription keys")
+    with self.db.pool.connection() as conn:
+        conn.execute(
+            "INSERT INTO web_push_subscription (account, endpoint, p256dh, auth) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (endpoint) DO UPDATE SET account = EXCLUDED.account, p256dh = EXCLUDED.p256dh, "
+            "auth = EXCLUDED.auth, updated_at = NOW()",
+            (uid, endpoint, p256dh.strip(), auth.strip()))
+        conn.execute(
+            "DELETE FROM web_push_subscription WHERE account = %s AND id NOT IN ("
+            "SELECT id FROM web_push_subscription WHERE account = %s ORDER BY updated_at DESC LIMIT %s)",
+            (uid, uid, MAX_WEB_PUSH_SUBSCRIPTIONS))
+    return json.dumps({"status": "ok"})
+
+
+@Server.expose
+def unregister_web_push(self, endpoint=''):
+    """This browser's notifications turned off, or its account logging out.
+    POST body (JSON): { "endpoint": "..." }"""
+    uid = self.getUser()
+    with self.db.pool.connection() as conn:
+        conn.execute("DELETE FROM web_push_subscription WHERE account = %s AND endpoint = %s",
+                     (uid, (endpoint or '').strip()))
     return json.dumps({"status": "ok"})
 
 

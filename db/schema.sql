@@ -627,6 +627,19 @@ create table if not exists device_token (
 
 create index if not exists idx_device_token_account on device_token(account);
 
+-- A browser's Web Push subscription (webpush.py): one browser notifies one account, the active one
+create table if not exists web_push_subscription (
+    id bigserial NOT NULL PRIMARY KEY,
+    account integer NOT NULL references mycelium_account(id) ON DELETE CASCADE,
+    endpoint text NOT NULL UNIQUE,
+    p256dh text NOT NULL,
+    auth text NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+create index if not exists idx_web_push_subscription_account on web_push_subscription(account);
+
 create table if not exists poll (
     id bigserial NOT NULL PRIMARY KEY,
     message integer NOT NULL REFERENCES message(id) ON DELETE CASCADE,

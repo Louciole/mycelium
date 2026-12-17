@@ -51,6 +51,8 @@ import {} from "/static/rail-drag.mjs"; // Server rail drag & drop (pointer even
 import {} from "/static/accounts.mjs"; // Profile menu › Switch Accounts (several accounts on one device)
 // Capacitor bridge — only activates when running inside a native shell
 import { hideSplash, registerPushNotifications, appEventsReady } from "/static/capacitor-bridge.mjs";
+import {startWebPush} from "/static/webpush.mjs"; // Browser notifications (Web Push), installed app
+import {initTitlebar} from "/static/titlebar.mjs"; // The installed app's own title bar
 import {initUpdates} from "/static/sw-update.mjs"; // "Une nouvelle version est disponible" toast (service worker updates)
 
 
@@ -148,6 +150,8 @@ export function postWS(){
     // Register for push notifications now that the user is authenticated
     // (requires google-services.json / Firebase to be configured)
     registerPushNotifications();
+    startWebPush();   // the browsers' (not in the native app)
+    initTitlebar();
 
     // ── Capacitor deep-link / notification navigation hooks ──
     // A DM notification (mycelium://conv/<id>: a string id): its route, like a back/forward

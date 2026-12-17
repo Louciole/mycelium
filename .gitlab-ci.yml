@@ -66,6 +66,7 @@ test:
     - python server.py --worker &
     - timeout 60 sh -c 'until python -c "import urllib.request; urllib.request.urlopen(\"http://localhost:9876/\")" 2>/dev/null; do sleep 1; done'
     - vesta test
+    - python -m unittest tests/backend/test_webpush.py
     # schema.sql and the migrations agree: the previous commit's schema + the migrations added
     # since it == this schema.sql. A schema change without its migration fails here.
     # (the pushed range's first commit may be missing from the shallow clone: skipped then)

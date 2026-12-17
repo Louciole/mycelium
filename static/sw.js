@@ -1,4 +1,4 @@
-// Mycelium service worker — owns ASSET caching only (never app data).
+// Mycelium service worker — owns ASSET caching (never app data), and shows the Web Push notifications.
 //
 // The server prepends VERSION and PRECACHE to this file (server.py sw(), sw_manifest()):
 //   const VERSION = "<hash of the manifest>";
@@ -82,6 +82,74 @@ self.addEventListener('activate', (event) => {
             .then(() => self.clients.claim())
     );
 });
+
+// ─── Web Push (webpush.py sends, static/webpush.mjs subscribes) ─────────────────────────────────
+// A push = {title, body, data, account}: data is the phones' payload (message_helpers.py), with
+// convId, and serverId/channelType/channelId/groupTitle for a channel, avatarUrl/iconUrl.
+// One notification per place (tag), its last messages stacked in it; a call's (call-<id>) is closed
+// by the app when the call ends (webpush.mjs closeCallNotifications). None while the app's window
+// (/channels, not another page of the site) has the focus: it rings itself (conv-notifs.mjs playNotifSound).
+const STACKED = 5;
+const APP_ICON = '/static/images/icons/icon-192.png';
+
+// One push at a time: each one reads the place's notification to stack onto it, two at once would
+// read the same one and the second would drop the first's line
+let pushes = Promise.resolve();
+
+self.addEventListener('push', (event) => {
+    let push;
+    try { push = event.data.json(); } catch (e) { return; }
+    pushes = pushes.catch(() => {}).then(() => showPush(push));
+    event.waitUntil(pushes);
+});
+
+async function showPush({title = 'Mycelium', body = '', data = {}, account}) {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (windows.some((w) => w.focused && w.visibilityState === 'visible' && new URL(w.url).pathname === '/channels')) return;
+
+    const call = data.type === 'call';
+    const tag = call ? `call-${data.callId}` : `conv-${data.convId}`;
+    // A group or a channel: titled by the place, each line says who wrote it
+    const place = data.groupTitle ? (data.serverId ? `#${data.groupTitle}` : data.groupTitle) : null;
+    const line = place ? `${title}: ${body}` : body;
+    const [previous] = await self.registration.getNotifications({ tag });
+    const lines = [...(previous?.data?.lines || []), line].slice(-STACKED);
+    await self.registration.showNotification(place || title, {
+        body: lines.join('\n'),
+        tag,
+        renotify: !!previous,
+        icon: data.iconUrl || data.avatarUrl || APP_ICON,
+        timestamp: Date.now(),
+        data: { ...data, account, lines },
+    });
+}
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    event.waitUntil(openPlace(event.notification.data || {}));
+});
+
+/** The notification's place in a window of the app: the open one if any (focused, then told to
+ *  go there: webpush.mjs), else a new one on its route. */
+async function openPlace(data) {
+    const route = placeRoute(data);
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const app = windows.find((w) => new URL(w.url).pathname === '/channels');
+    if (app) {
+        await app.focus().catch(() => {});
+        app.postMessage({ type: 'open-notification', route, account: data.account });
+    } else {
+        await self.clients.openWindow(route ? `/channels#${route}` : '/channels');
+    }
+}
+
+/** Same routes as the phones' taps (capacitor-bridge.mjs handleNotificationNavigation, routes.mjs). */
+function placeRoute({ serverId, channelType, channelId, convId }) {
+    if (serverId && channelType && channelId) {
+        return [serverId, channelType, channelId, ...(channelType === 'vocal' ? ['chat'] : [])].join('/');
+    }
+    return convId ? `@me/${convId}` : '';
+}
 
 // The user asked for the waiting version (the update toast, static/sw-update.mjs).
 self.addEventListener('message', (event) => {

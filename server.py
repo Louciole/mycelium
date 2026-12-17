@@ -78,9 +78,11 @@ class Mycelium(AccessMixin, RelationsMixin, StorageMixin, PushMixin, ForumMixin,
         return (f"const WEBSOCKETS = {json.dumps(ws_url)};\n"
                 f"const CONTENT_ORIGIN = {json.dumps(self.content_origin())};\n"
                 f"const PUSH = {json.dumps(push)};\n"
+                # VAPID_PUBLIC_KEY: browsers subscribe to Web Push with it (webpush.mjs), null: no Web Push
+                f"const VAPID_PUBLIC_KEY = {json.dumps(getattr(self, 'web_push_public', None))};\n"
                 # RELEASE: the code this page runs (framework/release.mjs pins its requests to it)
                 f"const RELEASE = {json.dumps(self.release)};\n"
-                "export {WEBSOCKETS, CONTENT_ORIGIN, PUSH, RELEASE}")
+                "export {WEBSOCKETS, CONTENT_ORIGIN, PUSH, VAPID_PUBLIC_KEY, RELEASE}")
 
     # What the service worker precaches: the app's CODE (static/sw.js reads it as PRECACHE). Fonts, images
     # and sounds are cached as they are used (the 25 MB emoji font has no place in an install); uploads

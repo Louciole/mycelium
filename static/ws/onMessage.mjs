@@ -163,7 +163,7 @@ export async function onMessage(event) {
                 case "friend_request":
                     loadUsers([message.content.content["kopinprincipal"]])
                     pushElement('global.user.invitations', message.content.content)
-                    displayNotif(message.content)
+                    displayNotif(message.content, false)   // no push for it: the app rings even out of focus
                     if (isNative && document.visibilityState === 'hidden') {
                         notifyMessage({ title: 'Mycelium', body: 'New friend request', extra: {} });
                     }
@@ -349,6 +349,7 @@ export async function onMessage(event) {
                 case "call_ended":
                     const callMgr = global.state.callManager;
                     const endData = message.content.content;
+                    window.closeCallNotifications?.(endData.call_id)   // the browser's "incoming call" (webpush.mjs)
 
                     // Clear ongoing call from conversation
                     if (endData.conversation_id) {

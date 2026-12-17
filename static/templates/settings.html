@@ -12,7 +12,7 @@
       <h3>${_t("PARAMÈTRES DE L'APPLI")}</h3>
       <div class="item" id="voice-settings-tab" onclick="goTo('setting-content', 'voice-settings',{'category':'currentSettingTab' ,'event': event},true,openVoiceSettings)">${_t("Voix & Vidéo")}</div>
       <div class="item">${_t("Discuter")}</div>
-      <div class="item">${_t("Notifications")}</div>
+      <div class="item" onclick="goTo('setting-content', 'notifications-settings',{'category':'currentSettingTab' ,'event': event})">${_t("Notifications")}</div>
       <div class="item">${_t("Raccourcis clavier")}</div>
       <div class="item" onclick="goTo( 'setting-content', 'lang-settings',{'category':'currentSettingTab' ,'event': event},true,setLangDropdownText)">${_t("Langue")}</div>
       <div class="item">${_t("Mode streamer")}</div>

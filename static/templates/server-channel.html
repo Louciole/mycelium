@@ -12,7 +12,7 @@
         </div>
     </div>
 
-    <div class="inline" style="width: 100%;height: calc(100svh - 3rem);">
+    <div class="inline" style="width: 100%;height: calc(var(--app-height) - 3rem);">
         <div style="display: flex;flex-direction: column;align-items: center;width:100%;min-width: 0;height: 100%">
             <div class="scrollable bottom-margin">
                 ${Subscribe('global.convs['.concat(global.state.activeConv,'].messages'),()=>fillWith('messageGroup',global.convs[global.state.activeConv].messageGroups||[]), undefined, {"repaint":()=>(repaintConv(sub, value))})}

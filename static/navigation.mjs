@@ -8,6 +8,7 @@ import {NOTIF_TYPES, isChannelMuted, nextMuteEnd} from "./notif-overrides.mjs";
 import {} from "./servers/drive.mjs"
 import {} from "./drive-links.mjs"
 import {chatToHTML} from "./chat-markdown.mjs"
+import {closePlaceNotifications} from "./webpush.mjs"
 let emptyStr = '' //DO NOT REMOVE
 
 // Mounts the conv blocks of a freshly rendered chat view. repaintConv() only covers
@@ -50,11 +51,13 @@ function restoreLastChannel() {
 function pushRoute(hash) {
     if (_skipRoutePush) return
     history.pushState(null, '', '/channels' + (hash ? '#' + hash : ''))
+    window.refreshTitlebar?.()   // the installed app's title bar names the place (titlebar.mjs)
 }
 
 function replaceRoute(hash) {
     if (_skipRoutePush) return
     history.replaceState(null, '', '/channels' + (hash ? '#' + hash : ''))
+    window.refreshTitlebar?.()
 }
 window.pushRoute = pushRoute
 window.replaceRoute = replaceRoute
@@ -366,8 +369,9 @@ window.applyChannelUnreads = applyChannelUnreads
 const _channelReadTimers = {}
 function markChannelRead(id, serverId){
     const sid = String(serverId ?? global.state.currentServer?.id ?? '')
-    // Optimistic UI: drop the channel's unread marker immediately.
+    // Optimistic UI: drop the channel's unread marker immediately, and its browser notification.
     document.getElementById('channel-conv-' + id)?.classList.remove('unread')
+    closePlaceNotifications(id)
     const wasUnread = (global.user?.channel_unreads || []).some(u => u.channel === id)
     if (global.user?.channel_unreads) {
         global.user.channel_unreads = global.user.channel_unreads.filter(u => u.channel !== id)
